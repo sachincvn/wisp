@@ -25,7 +25,7 @@ feature/agent/
   service/                      
     WispService.kt              the AccessibilityService: reads the screen, performs actions, owns the overlay
     AgentRunner.kt              the loop: screen → model → action → settle → repeat; caps and Stop
-    Overlay.kt                  launcher bubble + chat-style panel (TYPE_ACCESSIBILITY_OVERLAY), plus a full-screen untouchable cursor window
+    Overlay.kt                  three TYPE_ACCESSIBILITY_OVERLAY windows: draggable bubble; full-width floating panel (own window, focusable only while up, Back minimises, drag the header to move); full-screen untouchable cursor
     Cursor.kt                   arrow that glides to the target, presses it (dip + ring) and shows a tag with the step
 feature/home/presentation/      HomeScreen (ask box, live status, examples, recent), StatusCard, HomeViewModel
 feature/activity/presentation/  ActivityScreen (task history, detail sheet, clear), TaskRows

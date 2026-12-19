@@ -109,6 +109,11 @@
     <string name="go">Go</string>
     <string name="stop">Stop</string>
     <string name="allow">Allow</string>
+    <string name="panel_note">Wisp works on the app behind this panel. Tap the bubble anytime to stop.</string>
+    <string name="panel_note_confirm">This could send, pay, call or delete something. Wisp waits for you.</string>
+    <string name="panel_needs_ok">Needs your OK</string>
+    <string name="panel_done">Done</string>
+    <string name="panel_problem">Couldn\'t finish</string>
     <string name="minimise">Minimise</string>
     <string name="close">Close</string>
     <string name="status_ready">Ready</string>

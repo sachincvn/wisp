@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -77,6 +78,16 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.font.FontWeight
+import com.chavan.wisp.core.designsystem.component.IconTile
+import com.chavan.wisp.core.designsystem.theme.StatusColors as Status
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.chavan.wisp.R
 import com.chavan.wisp.core.designsystem.theme.Spacing
 import com.chavan.wisp.core.designsystem.theme.StatusColors
@@ -85,69 +96,118 @@ import com.chavan.wisp.core.designsystem.theme.WispTheme
 class Overlay(private val service: WispService, private val runner: AgentRunner) {
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private val owner = OverlayOwner()
-    private var view: ComposeView? = null
+    private val open = MutableStateFlow(false)
+    private var bubbleView: ComposeView? = null
+    private var panelView: View? = null
     private var cursorView: ComposeView? = null
-    private val cursorParams = WindowManager.LayoutParams(
+
+    private val bubbleParams = layoutParams(WRAP, WRAP, NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = 12
+        y = 400
+    }
+
+    // Full width, floating above the bottom edge; it lifts above the keyboard while typing.
+    private val panelParams = layoutParams(WindowManager.LayoutParams.MATCH_PARENT, WRAP, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL).apply {
+        gravity = Gravity.BOTTOM
+        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+    }
+
+    private val cursorParams = layoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.MATCH_PARENT,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-        PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
     }
-    private val params = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-        PixelFormat.TRANSLUCENT,
-    ).apply {
-        gravity = Gravity.TOP or Gravity.START
-        x = 24
-        y = 400
-        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
-    }
 
     fun show() {
-        if (view != null) return
+        if (bubbleView != null) return
         owner.start()
         // Added first so the bubble and panel stay above the arrow; it never takes touches.
-        cursorView = ComposeView(service).apply {
-            setViewTreeLifecycleOwner(owner)
-            setViewTreeSavedStateRegistryOwner(owner)
-            setContent { WispTheme { Cursor(runner.pointer.collectAsState().value) } }
-        }
-        windowManager.addView(cursorView, cursorParams)
-        view = ComposeView(service).apply {
-            setViewTreeLifecycleOwner(owner)
-            setViewTreeSavedStateRegistryOwner(owner)
-            setContent { WispTheme { OverlayContent(runner, ::moveBy, ::setFocusable) } }
-        }
-        windowManager.addView(view, params)
+        cursorView = compose { Cursor(runner.pointer.collectAsState().value) }.also { windowManager.addView(it, cursorParams) }
+        bubbleView = compose {
+            val state by runner.state.collectAsState()
+            val isOpen by open.collectAsState()
+            val working = state is RunState.Working
+            LaunchedEffect(state) {
+                if (state is RunState.Confirm || state is RunState.Finished || state is RunState.Failed || state is RunState.NotSetUp) open.value = true
+            }
+            LaunchedEffect(isOpen && !working) { setPanel(isOpen && !working) }
+            if (!isOpen || working) {
+                Box(Modifier.padding(12.dp)) {
+                    Launcher(working, onTap = { if (working) runner.stop() else open.value = true }, moveBy = ::moveBubble)
+                }
+            }
+        }.also { windowManager.addView(it, bubbleParams) }
     }
 
     fun hide() {
-        view?.let(windowManager::removeView)
-        cursorView?.let(windowManager::removeView)
-        view = null
+        listOfNotNull(cursorView, bubbleView, panelView).forEach(windowManager::removeView)
         cursorView = null
+        bubbleView = null
+        panelView = null
         owner.stop()
     }
 
-    private fun moveBy(dx: Float, dy: Float) {
-        params.x = (params.x + dx).toInt().coerceAtLeast(0)
-        params.y = (params.y + dy).toInt().coerceAtLeast(0)
-        view?.let { windowManager.updateViewLayout(it, params) }
+    private fun setPanel(visible: Boolean) {
+        if (visible == (panelView != null)) return
+        if (!visible) {
+            panelView?.let(windowManager::removeView)
+            panelView = null
+            return
+        }
+        panelView = object : FrameLayout(service) {
+            // The panel is focusable while up, so Back would otherwise be swallowed here.
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (event.action == KeyEvent.ACTION_UP) open.value = false
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }.apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            addView(compose {
+                val state by runner.state.collectAsState()
+                PanelHost(
+                    state = state,
+                    runner = runner,
+                    onMinimise = { open.value = false },
+                    onClose = { open.value = false; runner.reset() },
+                    moveBy = ::movePanel,
+                )
+            })
+        }
+        panelParams.y = 0
+        windowManager.addView(panelView, panelParams)
     }
 
-    /** The panel takes focus only while its text field is up, so the app underneath keeps its keyboard and Back. */
-    private fun setFocusable(focusable: Boolean) {
-        params.flags = if (focusable) params.flags and NOT_FOCUSABLE.inv() else params.flags or NOT_FOCUSABLE
-        view?.let { windowManager.updateViewLayout(it, params) }
+    private fun compose(content: @Composable () -> Unit) = ComposeView(service).apply {
+        setViewTreeLifecycleOwner(owner)
+        setViewTreeSavedStateRegistryOwner(owner)
+        setContent { WispTheme { content() } }
     }
+
+    private fun moveBubble(dx: Float, dy: Float) {
+        bubbleParams.x = (bubbleParams.x + dx).toInt().coerceAtLeast(0)
+        bubbleParams.y = (bubbleParams.y + dy).toInt().coerceAtLeast(0)
+        bubbleView?.let { windowManager.updateViewLayout(it, bubbleParams) }
+    }
+
+    /** Gravity is BOTTOM, so y grows upward. */
+    private fun movePanel(dy: Float) {
+        val max = service.resources.displayMetrics.heightPixels / 2
+        panelParams.y = (panelParams.y - dy).toInt().coerceIn(0, max)
+        panelView?.let { windowManager.updateViewLayout(it, panelParams) }
+    }
+
+    private fun layoutParams(width: Int, height: Int, flags: Int) = WindowManager.LayoutParams(
+        width, height, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT,
+    )
 
     private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
         private val registry = LifecycleRegistry(this)
@@ -164,43 +224,9 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
         fun stop() { if (registry.currentState != Lifecycle.State.INITIALIZED) registry.currentState = Lifecycle.State.DESTROYED }
     }
 
-    private companion object { const val NOT_FOCUSABLE = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE }
-}
-
-@Composable
-private fun OverlayContent(runner: AgentRunner, moveBy: (Float, Float) -> Unit, setFocusable: (Boolean) -> Unit) {
-    val state by runner.state.collectAsState()
-    var open by rememberSaveable { mutableStateOf(false) }
-    var asked by rememberSaveable { mutableStateOf<String?>(null) }
-    val working = state is RunState.Working
-    // Out of the way while the agent acts: the arrow and its tag show what is happening.
-    val panelUp = open && !working
-    LaunchedEffect(panelUp) { setFocusable(panelUp) }
-    LaunchedEffect(state) { if (state is RunState.Confirm || state is RunState.Finished || state is RunState.Failed || state is RunState.NotSetUp) open = true }
-
-    // Room around the content so shadows aren't clipped by the wrap-content window.
-    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Bottom) {
-        Launcher(
-            working = working,
-            onTap = { if (working) runner.stop() else open = !open },
-            moveBy = moveBy,
-        )
-        Spacer(Modifier.width(Spacing.xs))
-        AnimatedVisibility(
-            visible = panelUp,
-            enter = fadeIn(tween(220)) + scaleIn(tween(220), initialScale = 0.92f),
-            exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.92f),
-        ) {
-            Panel(
-                state = state,
-                asked = asked,
-                onSend = { goal -> asked = goal; runner.start(goal) },
-                onAllow = { (state as? RunState.Confirm)?.answer?.complete(true) },
-                onStop = runner::stop,
-                onMinimise = { open = false },
-                onClose = { open = false; asked = null; runner.reset() },
-            )
-        }
+    private companion object {
+        const val NOT_FOCUSABLE = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        const val WRAP = WindowManager.LayoutParams.WRAP_CONTENT
     }
 }
 
@@ -227,7 +253,27 @@ private fun Launcher(working: Boolean, onTap: () -> Unit, moveBy: (Float, Float)
     }
 }
 
-/** The last request and its answer as two bubbles, then the input pill. */
+@Composable
+private fun PanelHost(state: RunState, runner: AgentRunner, onMinimise: () -> Unit, onClose: () -> Unit, moveBy: (Float) -> Unit) {
+    var asked by rememberSaveable { mutableStateOf<String?>(null) }
+    val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+    AnimatedVisibility(
+        visibleState = shown,
+        enter = fadeIn(tween(200)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 3 },
+    ) {
+        Panel(
+            state = state,
+            asked = asked,
+            onSend = { goal -> asked = goal; runner.start(goal) },
+            onAllow = { (state as? RunState.Confirm)?.answer?.complete(true) },
+            onStop = runner::stop,
+            onMinimise = onMinimise,
+            onClose = { asked = null; onClose() },
+            moveBy = moveBy,
+        )
+    }
+}
+
 @Composable
 private fun Panel(
     state: RunState,
@@ -237,45 +283,77 @@ private fun Panel(
     onStop: () -> Unit,
     onMinimise: () -> Unit,
     onClose: () -> Unit,
+    moveBy: (Float) -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val answer = statusText(state)
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 10.dp,
-        modifier = Modifier.width(300.dp),
+        shadowElevation = 12.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
-        Column {
-            Row(Modifier.padding(start = 14.dp, top = 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                IconButton(onClick = onMinimise) { Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.minimise), tint = muted) }
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = muted) }
-            }
-            if (asked != null || answer != null || state is RunState.Confirm) {
-                Column(Modifier.padding(horizontal = 10.dp)) {
-                    asked?.let { ChatBubble(it, fromUser = true) }
-                    when {
-                        state is RunState.Confirm -> ChatBubble(stringResource(R.string.status_confirm, state.label), fromUser = false)
-                        answer != null -> ChatBubble(answer, fromUser = false, error = state is RunState.Failed || state is RunState.NotSetUp)
+        Column(Modifier.padding(bottom = Spacing.md)) {
+            // Header doubles as the drag handle.
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); moveBy(drag.y) } },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .padding(top = 8.dp)
+                        .size(width = 32.dp, height = 4.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                )
+                Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xxs), verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(Icons.Rounded.AutoAwesome, size = 32)
+                    Spacer(Modifier.width(Spacing.sm))
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(headline(state), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    IconButton(onClick = onMinimise) { Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.minimise), tint = muted) }
+                    IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = muted) }
                 }
             }
-            Box(Modifier.padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
-                if (state is RunState.Confirm) ConfirmRow(onAllow, onStop) else InputPill(onSend)
+            if (asked != null || answer != null) {
+                Column(Modifier.padding(horizontal = Spacing.md, vertical = Spacing.xs)) {
+                    asked?.let { ChatBubble(it, fromUser = true) }
+                    answer?.let { ChatBubble(it, fromUser = false, error = state is RunState.Failed || state is RunState.NotSetUp) }
+                }
+            }
+            Column(Modifier.padding(horizontal = Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                if (state is RunState.Confirm) ConfirmCard(state.label, onAllow, onStop) else InputPill(onSend)
+                Text(
+                    stringResource(if (state is RunState.Confirm) R.string.panel_note_confirm else R.string.panel_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                    modifier = Modifier.padding(horizontal = Spacing.xs),
+                )
             }
         }
     }
 }
 
 @Composable
+private fun headline(state: RunState): String = when (state) {
+    is RunState.Confirm -> stringResource(R.string.panel_needs_ok)
+    is RunState.Finished -> stringResource(R.string.panel_done)
+    is RunState.Failed, RunState.NotSetUp -> stringResource(R.string.panel_problem)
+    RunState.Stopped -> stringResource(R.string.status_stopped)
+    else -> stringResource(R.string.status_ready)
+}
+
+@Composable
 private fun ChatBubble(text: String, fromUser: Boolean, error: Boolean = false) {
-    val accent = MaterialTheme.colorScheme.primary
-    val big = 14.dp
-    val tail = 4.dp
-    Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = if (fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
+    val big = 18.dp
+    val tail = 6.dp
+    Box(Modifier.fillMaxWidth().padding(bottom = Spacing.xs), contentAlignment = if (fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
@@ -284,15 +362,16 @@ private fun ChatBubble(text: String, fromUser: Boolean, error: Boolean = false) 
                 error -> MaterialTheme.colorScheme.error
                 else -> MaterialTheme.colorScheme.onSurface
             },
-            maxLines = if (fromUser) 2 else 6,
+            maxLines = if (fromUser) 3 else 8,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .widthIn(max = 240.dp)
+                .fillMaxWidth(0.85f)
+                .wrapContentWidth(if (fromUser) Alignment.End else Alignment.Start)
                 .background(
-                    if (fromUser) accent else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    if (fromUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
                     RoundedCornerShape(big, big, if (fromUser) tail else big, if (fromUser) big else tail),
                 )
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         )
     }
 }
@@ -311,42 +390,48 @@ private fun InputPill(onSend: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(24.dp))
-            .padding(start = 16.dp, end = 6.dp),
+            .heightIn(min = 56.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(28.dp))
+            .padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
-            if (goal.isEmpty()) Text(stringResource(R.string.prompt_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.weight(1f).padding(vertical = 16.dp)) {
+            if (goal.isEmpty()) Text(stringResource(R.string.prompt_hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             BasicTextField(
                 value = goal,
                 onValueChange = { goal = it },
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { send() }),
-                maxLines = 3,
+                maxLines = 4,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }
-        AnimatedVisibility(goal.isNotBlank(), enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-            FilledIconButton(onClick = ::send, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.go), modifier = Modifier.size(18.dp))
-            }
+        FilledIconButton(onClick = ::send, enabled = goal.isNotBlank(), modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.go), modifier = Modifier.size(20.dp))
         }
     }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
 @Composable
-private fun ConfirmRow(onAllow: () -> Unit, onStop: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        Button(onClick = onAllow, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.allow)) }
-        Button(
-            onClick = onStop,
-            colors = ButtonDefaults.buttonColors(containerColor = StatusColors.Stop),
-            modifier = Modifier.weight(1f),
-        ) { Text(stringResource(R.string.stop)) }
+private fun ConfirmCard(label: String, onAllow: () -> Unit, onStop: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(20.dp))
+            .padding(Spacing.md),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            IconTile(Icons.Rounded.WarningAmber, tint = Status.Warning, size = 32)
+            Text(stringResource(R.string.status_confirm, label), style = MaterialTheme.typography.titleMedium)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.stop), color = Status.Stop) }
+            Button(onClick = onAllow, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.allow)) }
+        }
     }
 }
 
