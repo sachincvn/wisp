@@ -14,6 +14,7 @@ data class TaskRecord(
     val tokens: Int,
     val costMicros: Long = 0,
     val durationMs: Long,
+    val modelMs: Long = 0,
 )
 
 const val MAX_RECORDS = 100

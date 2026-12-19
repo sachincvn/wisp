@@ -95,3 +95,19 @@ class ScreenFormatTest {
         assertTrue(msg.contains("- step 5\n") && msg.contains("- step 12\n"))
     }
 }
+
+class InstantTest {
+    @Test fun opensAppAlone() = assertEquals(Instant(Action.OpenApp("YouTube"), null), instantCommand("Open YouTube"))
+    @Test fun opensAppThenLeavesRestToModel() =
+        assertEquals(Instant(Action.OpenApp("Settings"), "turn on dark mode"), instantCommand("Open Settings and turn on dark mode"))
+    @Test fun dropsTheAndAppWords() = assertEquals(Action.OpenApp("Play Store"), instantCommand("launch the Play Store app")?.action)
+    @Test fun simpleCommands() {
+        assertEquals(Action.Back(), instantCommand("go back")?.action)
+        assertEquals(Action.Home(), instantCommand("Home.")?.action)
+        assertEquals(Action.Scroll(null, Direction.DOWN), instantCommand("scroll down")?.action)
+    }
+    @Test fun leavesEverythingElseToModel() {
+        assertNull(instantCommand("set a timer for 5 minutes"))
+        assertNull(instantCommand("open the latest photo my sister sent me"))
+    }
+}

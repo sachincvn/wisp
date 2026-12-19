@@ -17,6 +17,8 @@ You may add "why":"a few words" to any action.
 
 Rules:
 - Use only ids from the current screen.
+- Use done only when the current screen shows the goal is finished, or after real attempts show it can't be done. Never finish on an empty screen.
+- Toggles show "on"/"off"; check the state before tapping so you don't switch it back.
 - After typing in a search field, tap the search button or a suggestion to submit.
 - If the same step failed twice, try another way. If nothing works, use done and say why.
 - Never type passwords, card numbers or one-time codes unless the goal itself contains them.

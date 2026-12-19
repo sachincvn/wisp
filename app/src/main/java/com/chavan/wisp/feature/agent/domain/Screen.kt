@@ -21,7 +21,7 @@ const val MAX_LABEL = 80
 
 fun formatScreen(screen: Screen): String = buildString {
     append("App: ").append(screen.app).append('\n')
-    if (screen.elements.isEmpty()) append("(no readable elements: the app may hide its content)\n")
+    if (screen.elements.isEmpty()) append("(nothing readable yet: if an app or page was just opening, reply wait)\n")
     screen.elements.take(MAX_ELEMENTS).forEach { e ->
         append('[').append(e.id).append("] ").append(e.kind.name.lowercase())
         if (e.label.isNotBlank()) append(" \"").append(e.label.take(MAX_LABEL).replace('"', '\'').replace('\n', ' ')).append('"')

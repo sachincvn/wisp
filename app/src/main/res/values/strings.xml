@@ -84,6 +84,8 @@
     <string name="fact_steps">Steps</string>
     <string name="fact_tokens">Tokens</string>
     <string name="fact_time">Time taken</string>
+    <string name="fact_avg_step">Average step</string>
+    <string name="fact_model_time">Waiting on the model</string>
     <string name="clear_history">Clear history</string>
     <string name="clear_history_title">Clear all tasks?</string>
     <string name="clear_history_body">This removes the task list from this phone. Your limits and today\'s usage stay.</string>

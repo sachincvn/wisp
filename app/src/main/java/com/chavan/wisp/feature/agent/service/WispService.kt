@@ -61,7 +61,17 @@ class WispService : AccessibilityService() {
         while (SystemClock.uptimeMillis() - start < maxMs && SystemClock.uptimeMillis() - lastEventAt < quietMs) delay(50)
     }
 
-    fun readScreen(): Screen {
+    /** A new screen can report its window before its content; poll briefly instead of handing the model a blank screen. */
+    suspend fun readScreen(maxWaitMs: Long = 1_500): Screen {
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            val screen = readOnce()
+            if (screen.elements.isNotEmpty() || SystemClock.uptimeMillis() - start >= maxWaitMs) return screen
+            delay(100)
+        }
+    }
+
+    private fun readOnce(): Screen {
         val roots = windows
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             .mapNotNull { it.root }

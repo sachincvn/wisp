@@ -124,6 +124,12 @@ private fun TaskSheet(r: TaskRecord, onClose: () -> Unit) {
             Fact(stringResource(R.string.fact_tokens), nf.format(r.tokens))
             RowDivider(inset = Spacing.md)
             Fact(stringResource(R.string.fact_time), DateUtils.formatElapsedTime(r.durationMs / 1000))
+            if (r.steps > 0) {
+                RowDivider(inset = Spacing.md)
+                Fact(stringResource(R.string.fact_avg_step), seconds(r.durationMs / r.steps))
+                RowDivider(inset = Spacing.md)
+                Fact(stringResource(R.string.fact_model_time), seconds(r.modelMs))
+            }
         }
     }
 }
@@ -135,3 +141,5 @@ private fun Fact(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+private fun seconds(ms: Long) = String.format(java.util.Locale.getDefault(), "%.1f s", ms / 1000.0)

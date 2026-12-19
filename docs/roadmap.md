@@ -15,10 +15,11 @@ The goal is a phone agent as fast and dependable as Freefall on the Mac or OpenA
 Build: Home / Activity / Settings tabs, dollar spending caps from real usage, arrow cursor, accessibility service (read screen + act), floating bubble and panel, agent loop with caps, Stop, and "ask before risky taps".
 **Exit check:** on the physical phone, 7 of these 10 tasks succeed on the first try with one model: open Settings and turn on dark mode · open YouTube and search "lofi" · open Chrome and go to wikipedia.org · set a 5-minute timer · turn Wi-Fi off and on · open Play Store and search "Wisp" · open Calculator and compute 12×34 · open Contacts and search a name · open Gmail and search "invoice" · open Maps and search "coffee". Log the time per step and tokens per task.
 
-## Phase 2: Fast
+## Phase 2: Fast 🔨 started 20 Dec
+**First test (dark mode on Haiku 5.5, 20 Dec):** 16 steps, ~2 s each; the model was fine (0.8–2 s) but 7 of 16 screen reads came back empty during screen transitions, so the model waited, went back or quit. Fixed: `readScreen` polls up to 1.5 s for content, settle also waits on window changes, the prompt forbids `done` on an empty screen.
 Measure first, then cut, step by step:
-1. A latency readout in the panel: time to read the screen, time for the model call, time to act, time for the screen to settle (the numbers are already in logcat under `WispAgent`).
-2. **Instant commands** (from Freefall's `instant.py`): a small local grammar ("open YouTube", "go back", "go home", "scroll down", "again") runs with no model call at all. Anything longer goes to the model.
+1. 🔨 A latency readout (Activity details now show average step and model time): time to read the screen, time for the model call, time to act, time for the screen to settle (the numbers are already in logcat under `WispAgent`).
+2. ✅ **Instant commands** (from Freefall's `instant.py`, `Instant.kt`; "open X and …" opens X locally and leaves the rest to the model): a small local grammar ("open YouTube", "go back", "go home", "scroll down", "again") runs with no model call at all. Anything longer goes to the model.
 3. **A decider lane** (Freefall's `decide/`): a fast decision model answers small typed questions instead of a full planner call:
    - `risk`: does this tap send, pay, call or delete? Replaces the keyword list, which stays as the offline floor.
    - `step_done`: did the last action work? Lets the loop skip a planner call after simple steps.
@@ -26,7 +27,7 @@ Measure first, then cut, step by step:
    Candidates: **Jev** (TypeSafe; `typesafe/jev-1.14` through OpenRouter's Decisions API, same key as the planner), structured JSON from Claude Haiku 5.5, or the OpenAI and Gemini Decisions APIs. A broken or empty decision asks the user instead of running (fail closed), like Freefall.
 4. Stream the model reply and act as soon as the first complete JSON arrives.
 5. Several actions per reply (`tap 3`, `type 5 "lofi"`, `tap 9`) when the screen won't change in between.
-6. Cache the system prompt (Anthropic prompt caching) and keep the HTTP connection open.
+6. Cache the system prompt (Anthropic prompt caching) and keep the HTTP connection open. Note: our system prompt (~500 tokens) is below the minimum cacheable prefix, so caching pays only once the prompt grows; HttpURLConnection already keeps connections alive.
 **Exit check:** first action within 1.5 s of Go and a median step under 1.2 s on the test phone, with Phase 1's success rate the same or better.
 
 ## Phase 3: Python brain (only if Phase 2 data says we need it)

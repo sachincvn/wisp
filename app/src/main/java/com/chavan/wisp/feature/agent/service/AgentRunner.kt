@@ -13,6 +13,7 @@ import com.chavan.wisp.feature.agent.domain.checkBudget
 import com.chavan.wisp.feature.agent.domain.describe
 import com.chavan.wisp.feature.agent.domain.estimateTokens
 import com.chavan.wisp.feature.agent.domain.isRisky
+import com.chavan.wisp.feature.agent.domain.instantCommand
 import com.chavan.wisp.feature.agent.domain.parseAction
 import com.chavan.wisp.feature.agent.domain.toMicros
 import com.chavan.wisp.feature.agent.domain.usd
@@ -52,6 +53,7 @@ class AgentRunner(
     private var steps = 0
     private var taskTokens = 0
     private var taskMicros = 0L
+    private var modelMs = 0L
 
     fun start(goal: String) {
         if (goal.isBlank() || job?.isActive == true) return
@@ -59,6 +61,7 @@ class AgentRunner(
             steps = 0
             taskTokens = 0
             taskMicros = 0
+            modelMs = 0
             val startedAt = System.currentTimeMillis()
             var end: RunState = RunState.Stopped
             try {
@@ -85,9 +88,20 @@ class AgentRunner(
     fun reset() { if (job?.isActive != true) _state.value = RunState.Idle }
 
     private suspend fun run(goal: String): RunState {
+        val history = mutableListOf<String>()
+        instantCommand(goal)?.let { instant ->
+            val described = instant.action.describe { "#$it" }
+            _state.value = RunState.Working(1, described)
+            _pointer.value = Pointer(null, null, described, press = false)
+            val t0 = SystemClock.uptimeMillis()
+            val error = service.perform(instant.action)
+            steps++
+            Log.i(TAG, "step=$steps instant act=${SystemClock.uptimeMillis() - t0}ms action=${instant.action.javaClass.simpleName} error=$error")
+            if (error == null && instant.rest == null) return RunState.Finished(described)
+            history += "Step $steps: $described" + (error?.let { " → FAILED: $it" } ?: " → done (the app is opening)")
+        }
         val settings = store.current()
         if (!settings.isReady) return RunState.NotSetUp
-        val history = mutableListOf<String>()
         var badReplies = 0
         while (true) {
             _state.value = RunState.Working(steps + 1, null)
@@ -102,6 +116,7 @@ class AgentRunner(
 
             val reply = LlmClient.complete(settings, SYSTEM_PROMPT, message)
             val t2 = SystemClock.uptimeMillis()
+            modelMs += t2 - t1
             val micros = (reply.reportedCostUsd ?: settings.price?.cost(reply.inputTokens, reply.outputTokens) ?: 0.0).toMicros()
             taskTokens += reply.tokens
             taskMicros += micros
@@ -161,7 +176,7 @@ class AgentRunner(
             RunState.Stopped -> Outcome.STOPPED to ""
             else -> return
         }
-        log.add(TaskRecord(startedAt, goal, outcome, message, steps, taskTokens, taskMicros, System.currentTimeMillis() - startedAt))
+        log.add(TaskRecord(startedAt, goal, outcome, message, steps, taskTokens, taskMicros, System.currentTimeMillis() - startedAt, modelMs))
     }
 
     private companion object { const val TAG = "WispAgent" }
