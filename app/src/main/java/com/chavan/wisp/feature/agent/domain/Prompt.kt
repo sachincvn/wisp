@@ -12,6 +12,7 @@ Reply with exactly one JSON object and nothing else. Choose one:
 {"action":"back"}
 {"action":"home"}
 {"action":"wait"}                                the screen is still loading
+{"action":"ask","question":"...","options":["...","..."]}   ask the owner for something only they know; options are optional, up to 6 short choices
 {"action":"done","message":"..."}                goal finished, or it cannot be done
 Add "why" to every action: what you are doing, 2 to 5 plain words the owner sees on screen, like "Opening Display" or "Turning on Dark theme".
 The done message is one short sentence saying what you did, like "Turned on Dark theme." or why it can't be done.
@@ -23,14 +24,26 @@ Rules:
 - "Steps so far" are your own actions. If you switched something on, say you turned it on, not that it was already on.
 - After typing in a search field, tap the search button or a suggestion to submit.
 - If the same step failed twice, try another way. If nothing works, use done and say why.
+- Forms: fill every required field (marked *, "required", or showing an error). If the goal doesn't give a value a required field needs, ask; never make up names, phone numbers, emails, amounts or dates.
+- Dropdowns and pickers: tap the field, then tap the option. Chips and radio buttons: tap the one you want.
+- When a required choice isn't in the goal, ask and list the choices you see on screen as options.
+- Picking an option can show new fields. Look at the new screen before going on, and scroll down to find more fields and the save button.
+- After saving, look for error messages and fix them; finish only when the screen shows it saved.
+- Ask only when you must: one clear question at a time, short options.
 - Never type passwords, card numbers or one-time codes unless the goal itself contains them.
 - Do only what the goal asks. Don't send, buy, call or delete anything the goal didn't ask for."""
 
 const val HISTORY_STEPS = 8
 
 // Stateless turns keep the cost per step flat instead of growing with a chat history.
-fun turnMessage(goal: String, history: List<String>, screen: Screen): String = buildString {
+fun turnMessage(goal: String, history: List<String>, screen: Screen, answers: List<String> = emptyList()): String = buildString {
     append("Goal: ").append(goal).append("\n\n")
+    // Answers stay for the whole task, even after their step drops out of the recent history.
+    if (answers.isNotEmpty()) {
+        append("The owner told you:\n")
+        answers.forEach { append("- ").append(it).append('\n') }
+        append('\n')
+    }
     append("Steps so far (your own actions):\n")
     if (history.isEmpty()) append("(none)\n")
     else history.takeLast(HISTORY_STEPS).forEach { append("- ").append(it).append('\n') }

@@ -86,3 +86,8 @@ Domain files (Action, Screen, Prompt, Budget) are pure Kotlin and covered there.
 ## Cursor (what the user sees while it works)
 Ported from the Flutter copilot's `CopilotCursor` (github.com/sachincvn/flutter_mobile_agent, `lib/src/ui/cursor.dart`). Before a tap, long press, type or scroll on an element, AgentRunner sets `pointer` to the element's centre with the step's note and waits `GLIDE_MS` (280 ms) so the arrow arrives before the press. While the agent works the panel hides and the bubble becomes a Stop button.
 
+## Questions and forms
+- The model can reply `{"action":"ask","question":"…","options":[…]}`. The runner shows it in the panel (question bubble, option chips, reply box), waits, and adds the answer to an `answers` list that `turnMessage` sends on every later turn ("The owner told you"), so answers aren't lost when old steps drop out of the 8-step history.
+- The prompt has form rules: fill required fields, ask instead of inventing values, open dropdowns then pick, tap chips, re-read after a choice reveals fields, scroll to Save, check for errors after saving.
+- Debug builds: `--es wisp_answer "…"` answers the current question from adb.
+

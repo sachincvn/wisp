@@ -30,6 +30,18 @@ class ActionParserTest {
     @Test(expected = IllegalArgumentException::class) fun rejectsBrokenJson() { parseAction("{action: tap") }
 }
 
+class AskParseTest {
+    @Test fun parsesQuestionWithOptions() = assertEquals(
+        Action.Ask("Which source?", listOf("Website", "Referral")),
+        parseAction("""{"action":"ask","question":"Which source?","options":["Website"," Referral ",""]}"""),
+    )
+    @Test fun optionsAreOptional() = assertEquals(Action.Ask("Lead name?"), parseAction("""{"action":"ask","question":"Lead name?"}"""))
+    @Test fun answersStayInEveryTurn() {
+        val msg = turnMessage("add a lead", List(20) { "Step $it" }, Screen("app", emptyList()), listOf("Lead name? → Rahul"))
+        assertTrue(msg.contains("Lead name? → Rahul"))
+    }
+}
+
 class RiskyTest {
     @Test fun flagsSendingSpendingCallingDeleting() {
         listOf("Send", "Pay ₹500", "Place order", "Call Mom", "Delete chat", "Confirm payment").forEach {

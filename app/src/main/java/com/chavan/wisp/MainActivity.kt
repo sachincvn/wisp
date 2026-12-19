@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.chavan.wisp.core.designsystem.theme.WispTheme
+import com.chavan.wisp.feature.agent.service.RunState
 import com.chavan.wisp.feature.agent.service.WispService
 import com.chavan.wisp.navigation.WispNavHost
 
@@ -22,12 +23,14 @@ class MainActivity : ComponentActivity() {
         runTestGoal(intent)
     }
 
-    /** Debug builds only: `am start -n <pkg>/com.chavan.wisp.MainActivity --es wisp_goal "…"` runs a task, so device tests need no taps. */
+    /** Debug builds only: `am start -n <pkg>/com.chavan.wisp.MainActivity --es wisp_goal "…"` runs a task (`--es wisp_answer "…"` answers its question), so device tests need no taps. */
     private fun runTestGoal(intent: Intent) {
         if (!BuildConfig.DEBUG) return
-        val goal = intent.getStringExtra("wisp_goal") ?: return
-        val runner = WispService.connected.value ?: return
-        runner.start(goal)
+        val runner = WispService.connected.value
+        intent.getStringExtra("wisp_answer")?.let { (runner?.state?.value as? RunState.Ask)?.answer?.complete(it) }
+        intent.getStringExtra("wisp_goal")?.let { runner?.start(it) }
+        if (!intent.hasExtra("wisp_goal") && !intent.hasExtra("wisp_answer")) return
+        // Always step aside, even if a task was already running and this one was refused.
         moveTaskToBack(true)
     }
 }

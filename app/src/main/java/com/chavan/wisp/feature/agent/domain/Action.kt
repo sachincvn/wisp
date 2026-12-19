@@ -1,6 +1,7 @@
 package com.chavan.wisp.feature.agent.domain
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -8,6 +9,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 enum class Direction { UP, DOWN, LEFT, RIGHT }
+
+const val MAX_OPTIONS = 6
 
 sealed interface Action {
     val why: String?
@@ -21,6 +24,7 @@ sealed interface Action {
     data class Home(override val why: String? = null) : Action
     data class Wait(override val why: String? = null) : Action
     data class Done(val message: String, override val why: String? = null) : Action
+    data class Ask(val question: String, val options: List<String> = emptyList(), override val why: String? = null) : Action
 }
 
 fun parseAction(reply: String): Action {
@@ -49,6 +53,11 @@ fun parseAction(reply: String): Action {
         "home" -> Action.Home(why)
         "wait" -> Action.Wait(why)
         "done" -> Action.Done(str("message").orEmpty(), why)
+        "ask" -> Action.Ask(
+            requireNotNull(str("question")) { "missing question" },
+            (obj["options"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.ifEmpty { null } }.take(MAX_OPTIONS),
+            why,
+        )
         else -> throw IllegalArgumentException("unknown action '$name'")
     }
 }
@@ -70,4 +79,5 @@ fun Action.describe(labelOf: (Int) -> String): String = when (this) {
     is Action.Home -> "Home"
     is Action.Wait -> "Wait"
     is Action.Done -> "Done"
+    is Action.Ask -> "Ask \"$question\""
 }

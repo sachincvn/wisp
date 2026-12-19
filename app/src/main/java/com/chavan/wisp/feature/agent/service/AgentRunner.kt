@@ -36,6 +36,7 @@ sealed interface RunState {
     data object Idle : RunState
     data class Working(val step: Int, val status: String?) : RunState
     data class Confirm(val label: String, val answer: CompletableDeferred<Boolean>) : RunState
+    data class Ask(val question: String, val options: List<String>, val answer: CompletableDeferred<String?>) : RunState
     data class Finished(val message: String) : RunState
     data class Failed(val reason: String) : RunState
     data object NotSetUp : RunState
@@ -105,6 +106,7 @@ class AgentRunner(
         _paused.value = false
         job?.cancel()
         (_state.value as? RunState.Confirm)?.answer?.complete(false)
+        (_state.value as? RunState.Ask)?.answer?.complete(null)
         _state.value = RunState.Stopped
     }
 
@@ -112,8 +114,12 @@ class AgentRunner(
 
     private suspend fun run(goal: String): RunState {
         val history = mutableListOf<String>()
+        val answers = mutableListOf<String>()
         instantCommand(goal)?.let { instant ->
-            val described = instant.action.describe { "#$it" }
+            val described = when (val a = instant.action) {
+                is Action.OpenApp -> "Opening ${a.name.replaceFirstChar(Char::uppercase)}"
+                else -> a.describe { "#$it" }
+            }
             _state.value = RunState.Working(1, described)
             _pointer.value = Pointer(null, null, described, press = false)
             val t0 = SystemClock.uptimeMillis()
@@ -141,7 +147,7 @@ class AgentRunner(
             previous = null
             lastAction = null
             val screen = service.readScreen()
-            val message = turnMessage(goal, history, screen)
+            val message = turnMessage(goal, history, screen, answers)
             val t1 = SystemClock.uptimeMillis()
 
             checkBudget(settings.limits, settings.price, steps, taskMicros, store.currentUsage().spentMicros, estimateTokens(SYSTEM_PROMPT, message))
@@ -166,6 +172,16 @@ class AgentRunner(
             if (action is Action.Done) {
                 logStep(screen.elements.size, t1 - t0, t2 - t1, 0, reply.tokens, action, screen.app)
                 return RunState.Finished(action.message)
+            }
+            if (action is Action.Ask) {
+                logStep(screen.elements.size, t1 - t0, t2 - t1, 0, reply.tokens, action, screen.app)
+                _pointer.value = null
+                val answer = CompletableDeferred<String?>()
+                _state.value = RunState.Ask(action.question, action.options, answer)
+                val said = answer.await() ?: return RunState.Stopped
+                answers += "${action.question} → ${said.trim()}"
+                history += "Step $steps: asked the owner \"${action.question}\" → \"${said.trim()}\""
+                continue
             }
 
             val label = when (action) {

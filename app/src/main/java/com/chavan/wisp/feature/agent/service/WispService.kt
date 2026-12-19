@@ -136,7 +136,7 @@ class WispService : AccessibilityService() {
         is Action.Back -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed"
         is Action.Home -> if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "home failed"
         is Action.Wait -> null // the next settle waits for the screen to change
-        is Action.Done -> null
+        is Action.Done, is Action.Ask -> null
     }
 
     private fun node(id: Int) = nodes[id]

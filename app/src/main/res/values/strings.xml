@@ -121,6 +121,9 @@
     <string name="panel_note_paused">Paused so you can look. Continue, stop, or type a new instruction to replace this task.</string>
     <string name="change_hint">Change the task…</string>
     <string name="resume">Continue</string>
+    <string name="panel_needs_answer">Needs your answer</string>
+    <string name="answer_hint">Type your answer…</string>
+    <string name="panel_note_ask">Wisp is waiting for your answer and remembers it for the rest of this task.</string>
     <string name="minimise">Minimise</string>
     <string name="close">Close</string>
     <string name="status_ready">Ready</string>

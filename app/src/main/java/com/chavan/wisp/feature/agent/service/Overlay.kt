@@ -81,6 +81,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import android.view.KeyEvent
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.SuggestionChip
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -137,7 +139,7 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
             val paused by runner.paused.collectAsState()
             val working = state is RunState.Working
             LaunchedEffect(state) {
-                if (state is RunState.Confirm || state is RunState.Finished || state is RunState.Failed || state is RunState.NotSetUp) open.value = true
+                if (state is RunState.Confirm || state is RunState.Ask || state is RunState.Finished || state is RunState.Failed || state is RunState.NotSetUp) open.value = true
             }
             // Mid-task the panel only shows while paused, so the agent never taps underneath it.
             val panelUp = isOpen && (!working || paused)
@@ -162,6 +164,8 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
     }
 
     private fun setPanel(visible: Boolean) {
+        // An empty wrap-content window can keep its last frame, so hide the bubble window outright.
+        bubbleView?.visibility = if (visible) View.INVISIBLE else View.VISIBLE
         if (visible == (panelView != null)) return
         if (!visible) {
             panelView?.let(windowManager::removeView)
@@ -188,6 +192,7 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
                     paused = paused,
                     asked = asked.collectAsState().value,
                     onSend = { goal ->
+                        (state as? RunState.Ask)?.let { it.answer.complete(goal); return@PanelHost }
                         asked.value = goal
                         if (paused || state is RunState.Working) { open.value = false; runner.replace(goal) } else runner.start(goal)
                     },
@@ -195,7 +200,15 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
                     onContinue = { open.value = false; runner.resume() },
                     onStop = runner::stop,
                     onMinimise = { open.value = false; runner.resume() },
-                    onClose = { open.value = false; asked.value = null; if (paused) runner.resume() else runner.reset() },
+                    onClose = {
+                        open.value = false
+                        asked.value = null
+                        when {
+                            state is RunState.Ask -> runner.stop()
+                            paused -> runner.resume()
+                            else -> runner.reset()
+                        }
+                    },
                     moveBy = ::movePanel,
                 )
             })
@@ -346,10 +359,11 @@ private fun Panel(
                     IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = muted) }
                 }
             }
-            if (asked != null || answer != null) {
+            if (asked != null || answer != null || state is RunState.Ask) {
                 Column(Modifier.padding(horizontal = Spacing.md, vertical = Spacing.xs)) {
                     asked?.let { ChatBubble(it, fromUser = true) }
                     answer?.let { ChatBubble(it, fromUser = false, error = state is RunState.Failed || state is RunState.NotSetUp) }
+                    if (state is RunState.Ask) ChatBubble(state.question, fromUser = false)
                 }
             }
             Column(Modifier.padding(horizontal = Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -359,12 +373,17 @@ private fun Panel(
                         PausedActions(onContinue, onStop)
                         InputPill(onSend, hint = R.string.change_hint, autoFocus = false)
                     }
+                    state is RunState.Ask -> {
+                        if (state.options.isNotEmpty()) OptionChips(state.options) { onSend(it) }
+                        InputPill(onSend, hint = R.string.answer_hint, autoFocus = state.options.isEmpty())
+                    }
                     else -> InputPill(onSend)
                 }
                 Text(
                     stringResource(
                         when {
                             state is RunState.Confirm -> R.string.panel_note_confirm
+                            state is RunState.Ask -> R.string.panel_note_ask
                             working -> R.string.panel_note_paused
                             else -> R.string.panel_note
                         },
@@ -381,6 +400,7 @@ private fun Panel(
 @Composable
 private fun headline(state: RunState): String = when (state) {
     is RunState.Confirm -> stringResource(R.string.panel_needs_ok)
+    is RunState.Ask -> stringResource(R.string.panel_needs_answer)
     is RunState.Finished -> stringResource(R.string.panel_done)
     is RunState.Failed, RunState.NotSetUp -> stringResource(R.string.panel_problem)
     RunState.Stopped -> stringResource(R.string.status_stopped)
@@ -411,6 +431,21 @@ private fun ChatBubble(text: String, fromUser: Boolean, error: Boolean = false) 
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         )
+    }
+}
+
+@Composable
+private fun OptionChips(options: List<String>, onPick: (String) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        options.forEach { option ->
+            SuggestionChip(
+                onClick = { haptic.performHapticFeedback(HapticFeedbackType.Confirm); onPick(option) },
+                label = { Text(option, style = MaterialTheme.typography.bodyMedium) },
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.heightIn(min = 40.dp),
+            )
+        }
     }
 }
 

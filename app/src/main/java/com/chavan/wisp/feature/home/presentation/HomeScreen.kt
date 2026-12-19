@@ -126,7 +126,7 @@ fun HomeScreen(
 @Composable
 private fun AskCard(goal: String, onGoal: (String) -> Unit, run: RunState, onGo: () -> Unit, onStop: () -> Unit) {
     val haptic = LocalHapticFeedback.current
-    val working = run is RunState.Working || run is RunState.Confirm
+    val working = run is RunState.Working || run is RunState.Confirm || run is RunState.Ask
     Column(
         Modifier
             .padding(horizontal = Spacing.md)
