@@ -21,6 +21,8 @@ fun searchEvidence(settings: AgentSettings, goal: String, action: Action?, befor
     return "Goal: $goal\nApp: ${now.app}\nVisible labels:\n" + labels.take(24).joinToString("\n") { it.take(80) }
 }
 
+private val simpleNavigation = Regex("""(?:go )?(?:back|next|previous|search|settings|home|close|cancel|dismiss|start date|start time|save as draft|save draft|add lead|add a lead|new lead|apply filters?|clear filters?|open menu|show more|view details)""", RegexOption.IGNORE_CASE)
+
 private val ambiguous = Regex("""\b(ok|yes|accept|agree|continue|allow|apply|save|proceed|finish|submit|share|join|subscribe|start|book|resign|discard)\b""", RegexOption.IGNORE_CASE)
 
 /** Definite risk stays local. Jev can add a confirmation on ambiguous controls. */
@@ -30,13 +32,16 @@ fun decisionTarget(action: Action, screen: Screen): String? = when (action) {
     is Action.TapAt -> "Unlabelled coordinate"
     is Action.Type -> if (action.submit && !screen.labelOf(action.id).contains("search", true)) "Keyboard submit" else null
     else -> null
-}?.takeIf { !isRisky(it) && (it.isBlank() || action is Action.TapAt || action is Action.Type || ambiguous.containsMatchIn(it)) }
+}?.takeIf { !isRisky(it) && !simpleNavigation.matches(it.trim()) && (it.isBlank() || action is Action.TapAt || action is Action.Type || ambiguous.containsMatchIn(it)) }
 
 fun decisionState(goal: String, prior: Action?, next: Action, screen: Screen): String {
     fun actionName(action: Action) = if (action is Action.Type) "Fill field" else action.describe(screen::labelOf).take(100)
+    val grid = TouchGrid.find(screen)
+    val position = if (next is Action.Tap) grid?.position(next.id) else null
+    val priorPosition = if (prior is Action.Tap) grid?.position(prior.id) else null
     val labels = screen.elements.asSequence().filter { it.kind != ElementKind.EDIT && it.label.isNotBlank() }
         .take(24).joinToString("\n") { it.label.take(80) }
-    return "Goal: ${goal.take(300)}\nApp: ${screen.app}\nPrevious: ${prior?.let(::actionName)}\nNext: ${actionName(next)}\nLabels:\n$labels"
+    return "Goal: ${goal.take(300)}\nApp: ${screen.app}\nPrevious: ${prior?.let(::actionName)} ${priorPosition.orEmpty()}\nNext: ${actionName(next)} ${position.orEmpty()}\nLabels:\n$labels"
 }
 
 /** Only the planner picks a destination. Restrict completion checks to a single named page. */

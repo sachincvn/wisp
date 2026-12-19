@@ -16,3 +16,5 @@ See `roadmap.md`: more speed (broader verification and measurement), a Python br
 OpenAI, Anthropic, Google Gemini, OpenRouter, and "Custom (OpenAI-compatible)" with its own base URL for local or other servers.
 
 Optional Jev 1.16 uses a separate TypeSafe key alongside the selected planner. Saving it enables text checks for progress, risk and replanning. Settings → Decision model → Planner only disables Jev. Both models count against spending and step limits. Hosted planners stream replies, so eligible actions can begin after the first complete JSON object.
+
+Simple navigation and recognized board-cell taps do not need Allow. Ambiguous actions may get a Jev risk check, while sends, purchases, calls, deletions and resignations still require approval. Wisp can use grid positions, colours and image changes on board games. It cannot guarantee legal moves or keep up with every real-time game.

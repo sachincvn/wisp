@@ -1,6 +1,6 @@
 # Wisp roadmap
 
-**Status (20 Dec 2026):** Phase 0 ✅ · Phase 1 ✅ · Phase 2 🔨 (✅ instant commands, latency readout, type+submit, prompt caching, retries, batched actions · direct TypeSafe Jev and hosted streaming implemented · ⏳ live validation, battery exemption, exit check) · Phase 4 started (screenshots, tap by position, drag). Thinking is off on Haiku/Sonnet for speed. Wisp finishes without follow-up questions unless truly blocked. Look: dark monochrome, Inter set up like iOS, pointer icon (see `design.md`). Not pushed to GitHub since 563511d (waiting on the owner).
+**Status (20 Dec 2026):** Phase 0 ✅ · Phase 1 ✅ · Phase 2 🔨 (✅ instant commands, latency readout, type+submit, prompt caching, retries, batched actions · direct TypeSafe Jev and hosted streaming implemented · ⏳ broader benchmarks, battery exemption, exit check) · Phase 4 started (screenshots, tap by position, drag). Thinking is off on Haiku/Sonnet for speed. Wisp finishes without follow-up questions unless truly blocked. Look: dark monochrome, Inter set up like iOS, pointer icon (see `design.md`). Not pushed to GitHub since 563511d (waiting on the owner).
 
 The goal is a phone agent as fast and dependable as Freefall on the Mac or OpenAI's Skydive. We build it in phases, and each phase ends with something tested on the real phone. We don't start a phase until the previous one meets its exit check.
 
@@ -23,7 +23,7 @@ Build: Home / Activity / Settings tabs, dollar spending caps from real usage, ar
 Measure first, then cut, step by step:
 1. ✅ A latency readout (Activity details now show average step and model time): time to read the screen, time for the model call, time to act, time for the screen to settle (the numbers are already in logcat under `WispAgent`).
 2. ✅ **Instant commands** (from Freefall's `instant.py`, `Instant.kt`; "open X and …" opens X locally and leaves the rest to the model): a small local grammar ("open YouTube", "go back", "go home", "scroll down", "again") runs with no model call at all. Anything longer goes to the model.
-3. **Direct decision model implemented.** Settings → Jev TypeSafe key enables optional search and page verification, supplementary risk checks, and batch progress and replan judgments. Keep Claude direct. See architecture.md for thresholds. Live comparison pending.
+3. **Direct decision model implemented.** Settings → Jev TypeSafe key enables optional search and page verification, supplementary risk checks, and batch progress and replan judgments. Keep Claude direct. See architecture.md for thresholds. Initial comparison in research.md §11.
 4. ✅ **Type and submit** in one action (`"submit":true` presses the keyboard's search/enter), saving a step on every search.
 5. Hosted planner streaming implemented. Measure time to first complete action and final usage separately on device.
 6. ✅ (built 20 Dec, not yet tested on the phone) **Several actions per reply**: `{"actions":[…]}`, up to 3 on one screen (a pawn then its square, a field then Save). `done`/`ask` go alone; `open_app`/`back`/`home`/`wait` only last. Before each later action the runner waits up to 0.6 s and refreshes the target and checks it still matches (`targetStillMatches`), else it stops and looks again.
@@ -38,7 +38,7 @@ Measure first, then cut, step by step:
 
 **Interruption and event-aware navigation (20 Dec, Moto g52).** Open Settings → Display → return, three trials per build. Baseline 13497/5933/5912 ms, final 6798/5094/4891 ms. Median fell 14.1%, median planner calls 3 → 2. Both reported 3/3 completion. The final build verified all three returns locally. A debug Stop during a model request reached Stopped in 15 ms with no later dispatch observed. The sample covers one workflow. Test keyboard batches, moving targets, pause/resume, redirects and Stop during gestures on more apps before claiming broader gains. Track unknown provider charges on cancellation.
 
-**Pending device checks:** live TypeSafe comparison, streaming and the non-focusable approval panel. The reported Telegram loop ended without a logged tap after typing. Validate with a harmless test fixture, never with a real send. Check keyboard movement, changed recipients and duplicate prevention.
+**Device checks (20 Dec):** Direct Jev and streaming ran on Moto g52. No consistent time win across two goals. One approval led to one press in the offline keyboard fixture (see research.md §11). Telegram delivery remains unverified. Next measure how often Jev avoids a planner call and test changed recipients and duplicate prevention with harmless fixtures.
 
 ### Next experiments in priority order
 
@@ -58,7 +58,7 @@ A Python server (FastAPI + WebSocket, the same shape as Freefall's brain) that r
 - **Decision rule:** keep the loop on the phone unless the bench clearly needs the server. Either way, build the Python **benchmark harness** (recorded screens → expected actions) here.
 
 ## Phase 4: See everything 🔨 first part built 20 Dec (pulled forward by the barricade.gg test)
-Built: accessibility screenshots on picture screens or on request (`look`), tap by position, `drag` for drawing and moving pieces, real touches on those screens (see `architecture.md` › Seeing and drawing). Still to do: a pointer model for precise spots, and testing on canvases like Excalidraw.
+Built: accessibility screenshots on picture screens or on request (`look`), tap by position, `drag` for drawing and moving pieces, real touches on those screens (see `architecture.md` › Seeing and drawing). Implemented grid ids, centre-colour hints, local frame comparison and two-cell selection checks. Pending: test Barricade puzzles and untimed practice against the computer, verify turn and legal-move recognition, evaluate a pointer model and test other canvases. Record wrong squares and premature completion independently of model reports.
 Screenshots through the accessibility service (`takeScreenshot`, Android 11+, `canTakeScreenshot`; no MediaProjection prompt) plus a vision model only for screens with no usable tree (games, canvases, some Flutter apps). Freefall's optional pointer lane (Dexter-1, a 0.8B model that finds "the Apply button" in a frame) is the model to try. Draw an on-screen pointer where Wisp is about to act, like Skydive.
 
 ## Phase 5: Safe and polished

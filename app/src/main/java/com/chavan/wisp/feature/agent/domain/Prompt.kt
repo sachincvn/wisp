@@ -24,7 +24,7 @@ The done message is one short sentence saying what you did, like "Turned on Dark
 
 Rules:
 - Use only ids from the current screen.
-- Use done only when the current screen shows the goal is finished, or after real attempts show it can't be done. Never finish on an empty screen.
+- Use done only when the current screen shows the goal is finished, or after real attempts show it can't be done. An empty list with a screenshot can still show a complete game. Never claim success without evidence.
 - Games and anything ongoing: keep playing until it ends (won, lost, or the owner's goal is met). Never finish while it is still your turn.
 - Toggles show "on"/"off"; check the state before tapping so you don't switch it back.
 - "Steps so far" are your own actions. If you switched something on, say you turned it on, not that it was already on.
@@ -50,6 +50,7 @@ fun turnMessage(
     answers: List<String> = emptyList(),
     note: String? = null,
     picture: Picture? = null,
+    sample: FrameSample? = null,
 ): String = buildString {
     append("Goal: ").append(goal).append("\n\n")
     // Answers stay for the whole task, even after their step drops out of the recent history.
@@ -62,11 +63,24 @@ fun turnMessage(
     if (history.isEmpty()) append("(none)\n")
     else history.takeLast(HISTORY_STEPS).forEach { append("- ").append(it).append('\n') }
     note?.let { append("\nNote: ").append(it).append('\n') }
+    val grid = if (picture != null) TouchGrid.find(screen) else null
     picture?.let {
         append("\nA screenshot of the screen is attached (${it.width}×${it.height} px). Positions in the list are in its pixels. ")
         append("Look at it to understand the screen; for something not in the list, tap it by position.\n")
     }
-    append("\nCurrent screen:\n").append(formatScreen(screen, picture?.scale ?: 1f))
+    if (grid != null || picture != null && goal.contains("play", ignoreCase = true)) {
+        append("For games identify your side, objective, turn and legal destinations from the image. Wait on the opponent’s turn. ")
+        append("Prefer matching grid ids to guessed pixels. Distinguish selecting a piece from moving it. Verify the new position before claiming a move. ")
+        append("Play one move at a time. Do not resign, restart, or join a new match to recover.\n")
+        if (goal.contains("barricade.gg", true) || screen.elements.any { it.label.contains("barricade.gg", true) }) {
+            append("Barricade: race to the opposite edge. Prefer legal progress toward it, route around walls, and never seal a player's last path.\n")
+        }
+    }
+    if (grid != null && picture != null && sample != null) {
+        val colours = grid.colourHints(picture, sample)
+        if (colours.isNotBlank()) append("Distinctive cell centre colours (approximate, use these ids to tap): $colours.\n")
+    }
+    append("\nCurrent screen:\n").append(formatScreen(screen, picture?.scale ?: 1f, grid))
 }
 
 /** The screenshot sent with a turn; [scale] = picture pixels per screen pixel. */

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.text.InputType
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -26,6 +27,10 @@ import com.chavan.wisp.feature.agent.domain.Action
 import com.chavan.wisp.feature.agent.domain.Direction
 import com.chavan.wisp.feature.agent.domain.ElementKind
 import com.chavan.wisp.feature.agent.domain.Screen
+import com.chavan.wisp.feature.agent.domain.FrameSample
+import com.chavan.wisp.feature.agent.domain.fieldMatches
+import com.chavan.wisp.feature.agent.domain.SaveStatus
+import com.chavan.wisp.feature.agent.domain.saveStatus
 import com.chavan.wisp.feature.agent.domain.UNKNOWN_APP
 import com.chavan.wisp.feature.agent.domain.ScreenElement
 import kotlinx.coroutines.CoroutineScope
@@ -128,6 +133,11 @@ class WispService : AccessibilityService() {
 
     /** Apps where a tap through accessibility did nothing (web games, some Flutter): every tap there is a real touch. */
     val touchApps = mutableSetOf<String>()
+    fun resetTouchMode() {
+        touchNext = null
+        touchApps.clear()
+    }
+
     private var currentApp = ""
 
     /** Picture pixels per screen pixel for the last screenshot; 1 when none was taken this step. */
@@ -136,7 +146,7 @@ class WispService : AccessibilityService() {
     /** Screen point for a point of the last screenshot. */
     fun toScreen(x: Int, y: Int): Pair<Int, Int> = (x / shotScale).roundToInt() to (y / shotScale).roundToInt()
 
-    class Shot(val jpegBase64: String, val width: Int, val height: Int, val scale: Float)
+    class Shot(val jpegBase64: String, val width: Int, val height: Int, val scale: Float, val sample: FrameSample)
 
     /** A screenshot without Wisp's own bubble and cursor, scaled down to [SHOT_WIDTH]; null below Android 11 or on failure. */
     suspend fun screenshot(): Shot? {
@@ -146,7 +156,7 @@ class WispService : AccessibilityService() {
             delay(60) // let the hidden overlay leave the frame
             val result = suspendCancellableCoroutine<ScreenshotResult?> { cont ->
                 takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-                    override fun onSuccess(r: ScreenshotResult) { if (cont.isActive) cont.resume(r) }
+                    override fun onSuccess(r: ScreenshotResult) { if (cont.isActive) cont.resume(r) else r.hardwareBuffer.close() }
                     override fun onFailure(code: Int) {
                         Log.w(TAG, "screenshot failed: $code")
                         if (cont.isActive) cont.resume(null)
@@ -162,10 +172,15 @@ class WispService : AccessibilityService() {
                 if (full == null) return@withContext null
                 val scale = SHOT_WIDTH.toFloat() / full.width
                 val small = Bitmap.createScaledBitmap(full, SHOT_WIDTH, (full.height * scale).roundToInt(), true)
-                full.recycle()
+                if (small !== full) full.recycle()
+                val preview = Bitmap.createScaledBitmap(small, 108, (small.height / 5).coerceAtLeast(1), true)
+                val pixels = IntArray(preview.width * preview.height)
+                preview.getPixels(pixels, 0, preview.width, 0, 0, preview.width, preview.height)
+                val sample = FrameSample(preview.width, preview.height, pixels)
+                preview.recycle()
                 val bytes = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
                 shotScale = scale
-                Shot(Base64.encodeToString(bytes, Base64.NO_WRAP), small.width, small.height, scale).also { small.recycle() }
+                Shot(Base64.encodeToString(bytes, Base64.NO_WRAP), small.width, small.height, scale, sample).also { small.recycle() }
             }
         } finally {
             overlay?.hideForShot(false)
@@ -173,11 +188,15 @@ class WispService : AccessibilityService() {
     }
 
     /** Return the same snapshot that passed settling, including its matching node map. */
-    suspend fun readScreen(previous: Screen?, changeMs: Long): Screen {
+    suspend fun readScreen(previous: Screen?, changeMs: Long, visualMove: Boolean = false): Screen {
         shotScale = 1f
         val start = SystemClock.uptimeMillis()
-        val timeout = if (previous == null || changeMs == 0L) 2_500L else changeMs + 1_500
-        if (changeMs > 0) delay(80)
+        val timeout = when {
+            visualMove -> 500L
+            previous == null || changeMs == 0L -> 2_500L
+            else -> changeMs + 1_500
+        }
+        if (visualMove) delay(220) else if (changeMs > 0) delay(80)
         while (true) {
             val now = SystemClock.uptimeMillis()
             val remaining = minOf(quietUntil, start + timeout) - now
@@ -186,6 +205,7 @@ class WispService : AccessibilityService() {
                 continue
             }
             val screen = readOnce()
+            if (visualMove && previous?.app == screen.app) return screen
             if (screen.app != OWN_APP && screen.elements.isEmpty()) {
                 // A window can appear before its content. Don't count a temporary blank as a change.
                 val deadline = SystemClock.uptimeMillis() + 1_500
@@ -314,16 +334,69 @@ class WispService : AccessibilityService() {
         return if (gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), if (long) 650 else 60)) null else "tap failed"
     }
 
-    private fun type(node: AccessibilityNodeInfo, text: String, submit: Boolean): String? {
-        val field = if (node.isEditable) node else node.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
-            ?: return "element is not a text field"
+    // Task-local handles survive renumbering when the keyboard or a validation label appears.
+    private val written = mutableMapOf<AccessibilityNodeInfo, String>()
+    fun clearFields() = written.clear()
+    fun hasFields() = written.isNotEmpty()
+
+    private fun readable(field: AccessibilityNodeInfo) =
+        field.refresh() && field.isEditable && field.isEnabled && !field.isPassword &&
+            field.windowId == readWindow && field.packageName?.toString() == currentApp
+
+    private fun matches(field: AccessibilityNodeInfo, text: String): Boolean {
+        val value = if (field.isShowingHintText) "" else field.text?.toString().orEmpty()
+        return fieldMatches(text, value, (field.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_PHONE)
+    }
+
+    fun fieldsVerified(): Boolean = written.isNotEmpty() && written.all { (field, text) ->
+        readable(field) && matches(field, text)
+    }
+
+    suspend fun observeSave(before: Screen): SaveStatus {
+        repeat(12) {
+            delay(180)
+            val status = saveStatus(before, batchSnapshot())
+            if (status != SaveStatus.UNKNOWN) return status
+        }
+        return SaveStatus.UNKNOWN
+    }
+
+    private suspend fun type(field: AccessibilityNodeInfo, text: String, submit: Boolean): String? {
+        if (!readable(field) || !field.isVisibleToUser) return "Choose a visible, editable non-password field."
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        if (!field.isFocused) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "could not type there"
+        val original = field.text?.toString()
+        if (!submit) written[field] = text
+        val changed = "Field changed or lost focus. Read the form again before typing."
+        var verified = false
+        for (attempt in 0..1) {
+            if (runner?.paused?.value == true || !sameWindow() || !readable(field) || !field.isVisibleToUser) return changed
+            if (attempt == 1) {
+                // Some custom controls accept SET_TEXT but only bind input after a real touch.
+                if (!matches(field, text) && field.text?.toString() != original && !field.isShowingHintText && !field.text.isNullOrEmpty()) return changed
+                val r = Rect().also(field::getBoundsInScreen)
+                if (r.isEmpty || !gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), 60)) return changed
+                delay(180)
+            } else if (!field.isFocused) {
+                field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                delay(100)
+            }
+            if (runner?.paused?.value == true || !sameWindow() || !readable(field) || !field.isVisibleToUser) return changed
+            if (!matches(field, text)) field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            var consecutive = 0
+            for (poll in 1..6) {
+                delay(85)
+                if (runner?.paused?.value == true || !readable(field)) return changed
+                consecutive = if (matches(field, text)) consecutive + 1 else 0
+                if (consecutive >= 2) { verified = true; break }
+            }
+            Log.i("WispAgent", "field attempt=${attempt + 1} verified=$verified")
+            if (verified) break
+        }
+        if (!verified) return "Text did not stick. Recheck the field and its format. Do not save."
         if (!submit) return null
-        // The IME action (search/enter) needs Android 11; older phones tap the search suggestion instead.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "typed, but this Android version can't press enter: tap the search button or a suggestion"
-        return if (field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) null else "typed, but enter didn't work: tap the search button or a suggestion"
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "Typed, but enter is unsupported."
+        if (!sameWindow() || !field.isFocused || !readable(field) || !matches(field, text)) return changed
+        return if (field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) null else "Typed, but enter failed."
     }
 
     private suspend fun scroll(node: AccessibilityNodeInfo?, direction: Direction): String? {

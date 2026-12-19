@@ -65,6 +65,8 @@ class ActionStreamTest {
             return parseDecision(response, gateRequest("evidence", true)["questions"]!!.jsonObject.keys).text
         }
         assertEquals("continue", outcome(0.001, 0.99, 0.01))
+        assertEquals("continue", outcome(0.05, 0.99, 0.01))
+        assertEquals("confirm", outcome(0.10, 0.99, 0.01))
         assertEquals("confirm", outcome(0.5, 0.99, 0.01))
         assertEquals("replan", outcome(0.001, 0.7, 0.01))
         assertEquals("replan", outcome(0.001, 0.99, 0.9))

@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Wisp approval test" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="com.chavan.wisp.FormFixture" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden"/>
+        <activity android:name="com.chavan.wisp.BoardFixture" android:exported="true"/>
+        <activity android:name="com.chavan.wisp.ApprovalFixture" android:exported="true"
+            android:windowSoftInputMode="adjustResize|stateAlwaysVisible"/>
+    </application>
+</manifest>

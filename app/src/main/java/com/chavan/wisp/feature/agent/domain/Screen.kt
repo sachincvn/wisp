@@ -26,10 +26,12 @@ const val MAX_ELEMENTS = 300
 const val MAX_LABEL = 80
 
 /** [scale] maps screen pixels to the attached screenshot's pixels, so the list and the picture agree. */
-fun formatScreen(screen: Screen, scale: Float = 1f): String = buildString {
+fun formatScreen(screen: Screen, scale: Float = 1f, grid: TouchGrid? = null): String = buildString {
     append("App: ").append(screen.app).append('\n')
     if (screen.elements.isEmpty()) append("(nothing readable yet: if an app or page was just opening, reply wait)\n")
+    if (grid != null) append(grid.describe(scale))
     screen.elements.take(MAX_ELEMENTS).forEach { e ->
+        if (grid != null && e.id in grid.ids) return@forEach
         append('[').append(e.id).append("] ").append(e.kind.name.lowercase())
         if (e.label.isNotBlank()) append(" \"").append(e.label.take(MAX_LABEL).replace('"', '\'').replace('\n', ' ')).append('"')
         e.checked?.let { append(if (it) " on" else " off") }

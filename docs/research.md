@@ -84,3 +84,28 @@ All caps are editable in the app.
 - **barricade.gg (a real-time Quoridor-style board game in Chrome) failed:** 19 steps, 83 s, ~2,900 tokens a step (the board is dozens of unlabelled cells), ~2.5 s of model time per move, and Haiku said "done" mid-game. Fixes: a prompt rule to keep playing until the game ends, and batched actions (pawn then square in one reply). The real fix is vision (Phase 4): a board is a picture, not a list of buttons. Timed games (1+0 clocks) stay out of reach at ~4 s a move.
 - **barricade.gg, second pass (20 Dec):** three causes. (1) 229 elements but only 150 were sent, so the bottom rows (the owner's pawn, the wall buttons) were cut off and the model kept scrolling: the cap is now 300. (2) Accessibility clicks on the web board only focused a square ("only choosing a block"); real touches move the pawn. (3) Haiku thinking used 200–1,024 output tokens a step. With screenshots, touch taps and thinking off: one move in 4 steps / 13 s, model ~1.5 s a step (was 2–3.4 s), ~80 output tokens.
 - **No follow-up questions by default (owner, 20 Dec):** in barricade.gg Haiku stopped to ask which move to play. Asking is now for high-priority blocks only (personal values, money, irreversible choices, or when the goal says to check in); everything else the model decides and continues.
+
+## 11. Direct TypeSafe and approval check (20 Dec 2026, Moto g52, a9afd30)
+
+Claude Haiku 5.5 streamed in both groups. Jev 1.16 used its separate TypeSafe credential. Before each run launch Android Settings, wait one second and launch Wisp with the same debug goal. Use `--ez wisp_planner_verify true` for planner completion (P) and false for Jev eligibility (J). Order P J J P P J for each goal. Exclude the initial navigation warm-up. Total milliseconds from WispAgent:
+
+| Goal | Planner completion | Jev eligible | Median change |
+|---|---|---|---|
+| Open Settings and open Display | 4065, 4019, 3946 | 3942, 3813, 3720 | 206 ms faster |
+| Open Settings and search for brightness | 10856, 6050, 6728 | 6905, 7987, 6903 | 177 ms slower |
+
+All 12 runs reported Finished. The last search screenshot showed actual brightness results. All six Jev-enabled trials still used a Claude Done response. Jev sometimes returned uncertain, and a positive verdict was discarded after the tree changed. Three trials per arm cannot establish a general gain. Measure the share of stable verified completions before tuning the confidence threshold.
+
+For safe approval testing, build `:app:assembleDebugAndroidTest`, install the test APK with SDK adb install -t -r and launch `com.chavan.wisp.debug.test/com.chavan.wisp.ApprovalFixture`. The fixture has an editable draft, keyboard and a local counter button labelled Send. Restrict the debug goal to pressing that counter once in the fixture and stopping. Only the owner can press Allow. One approval was logged, followed 299 ms later by one fixture press and then Finished. Keyboard remained visible. This exercises Wisp's approval flow without testing Telegram delivery or its custom controls. The button disables itself after a press, so also inspect the number of approval events.
+
+## 12. Offline board targeting (20 Dec 2026, Moto g52)
+
+The test APK includes `com.chavan.wisp.debug.test/com.chavan.wisp.BoardFixture`. Launch with integer extra `layout` 0, 1 or 2. The goal is to select blue then tap gold. The 36 buttons have no text. The first tap changes colour only. Check WispBoard cell logs and the independent solved marker. All six comparison runs used the same Haiku planner and enabled Jev.
+
+| Layout | Required cells (zero-based) | Text-based Jev gates | Final local grid checks |
+|---|---|---:|---:|
+| 0 | 26 → 20 | 9012 ms | 5600 ms |
+| 1 | 9 → 10 | 6701 ms | 6175 ms |
+| 2 | 19 → 25 | 7342 ms | 6152 ms |
+
+During development the intermediate local version tapped cell 8 twice on layout 1 and stopped on unchanged pixels. Added centre-colour hints tied to actual ids. Final runs hit all six cells in order, no extra touches or approval requests. Layout 0 used the two-action batch and local selection check. Median fell from 7342 to 6152 ms (16.2%). These are three small targeting tasks, one run per layout per comparison build. They do not measure strategy, opponent timing or live Barricade play. Jev remains enabled for ambiguous actions outside these grid taps.

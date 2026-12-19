@@ -100,7 +100,7 @@ private fun actionOf(obj: JsonObject): Action {
 }
 
 private val riskyWords = Regex(
-    "\\b(send|pay|payment|buy|purchase|order|call|dial|delete|remove|post|publish|transfer|confirm|checkout|uninstall)\\b",
+    "\\b(send|pay|payment|buy|purchase|order|call|dial|delete|remove|post|publish|transfer|confirm|checkout|uninstall|resign|forfeit|surrender)\\b",
     RegexOption.IGNORE_CASE,
 )
 

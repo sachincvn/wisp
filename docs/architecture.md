@@ -118,8 +118,8 @@ Keep the planner (for example Claude on Anthropic) selected. In Settings → Mod
 
 Jev receives task text, app id, action context and up to 24 labels, never a screenshot. The following thresholds are experimental.
 - A submitted simple search or a single named page opened by tapping a matching label may use a completion judgment. Require a changed screen in the same app, visible query or title, no screenshot or drift, an available fallback step, and a score of at least 0.99. Otherwise re-read for the planner.
-- For ambiguous controls, a risk score above 0.01 or missing risk answer requires confirmation. Existing local risky taps always require approval.
-- Before later batch actions, one call asks about risk, prior step success and replanning. A success score below 0.95, a replan score above 0.05 or missing evidence ends the batch. A model decision never overrides local checks.
+- Simple navigation and known low-impact labels such as Apply filters and Start date skip the Jev risk question. For ambiguous actions, a score of 0.10 or higher for an immediate consequential effect, or a missing risk answer, requires confirmation. This threshold is an experimental decision rule, not a measured false-positive rate. Local risky labels always require approval, including resign, surrender and forfeit.
+- Before later non-board batch actions, one call checks prior step success and replanning, adding a risk question only for ambiguous actions. A success score below 0.95, a replan score above 0.05 or missing evidence ends the batch. A model decision never overrides local checks.
 - Before each call Budget reserves the [standard rate](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost) of $0.042/M input, zero output. Charge measured input at $0.021/M through December 2026 UTC, then standard. Each request counts as a step. Missing usage or transport failures stop the run. Debug goal launches can use `--ez wisp_planner_verify true` to compare planner completion while retaining safety gates.
 
 ## Streaming and approvals
@@ -137,3 +137,11 @@ Stop cancels the runner before releasing pause, removes its pointer and disconne
 External accessibility events advance a revision counter. Wisp checks the active application window before dispatching screen-bound actions. It refreshes target nodes by id and rechecks the tree on revisions for coordinate actions, global navigation, questions and completion. Text-only completion can ignore layout motion. Back can tolerate up to two disappearing labels if six distinct labels remain in order in the same window. This is event-driven observation, with no continuous video upload.
 
 An editable-field tap immediately followed by typing on the same id is redundant unless risky. Scroll and submit terminate a batch. For navigation, the planner can return `{"action":"back","finishOnReturn":"Returned to the list."}`. Wisp compares the original page's ordered labelled content, field types and check states after Back from a different page in the same app, allowing time for outgoing labels to clear. A mismatch falls back to planning. This verifies the return only, not the truth of any other claim in the message.
+
+## Board and canvas perception
+
+When a picture is available, TouchGrid groups unlabelled buttons with at least three aligned rows and columns. The planner sees their original ids in screen order, scaled coordinates and sparse centre-colour hints calculated locally. Labelled controls stay explicit. Games still need a vision-capable planner. Jev only sees text and cannot judge pixels or move legality.
+
+For board-related goals, identified blank grid cells use the regular target and window checks without a Jev risk request. For a two-cell batch Wisp captures a second frame and requires a visible change near the first cell before continuing. The second frame stays local. Stop the batch on a missing frame, unchanged selection, changed dimensions or stale target. Coordinate taps and drag paths must fit the current screenshot. Wisp resets touch preferences on each task.
+
+After a visual gesture the service waits 220–500 ms for settling on the same app instead of requiring a tree change. Wisp compares small RGB samples across turns. Changes are hints only. If the same gesture twice produces no visible change, stop. Animations, timers and similar colours can fool these heuristics. The planner still checks the selected piece, turn and destination.

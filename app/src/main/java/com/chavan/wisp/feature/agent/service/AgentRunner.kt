@@ -40,7 +40,14 @@ import kotlinx.coroutines.ensureActive
 import com.chavan.wisp.feature.agent.domain.toMicros
 import com.chavan.wisp.feature.agent.domain.usd
 import com.chavan.wisp.feature.agent.domain.turnMessage
+import com.chavan.wisp.feature.agent.domain.isFormSave
+import com.chavan.wisp.feature.agent.domain.SaveStatus
 import com.chavan.wisp.feature.agent.domain.Picture
+import com.chavan.wisp.feature.agent.domain.boardTarget
+import com.chavan.wisp.feature.agent.domain.FrameSample
+import com.chavan.wisp.feature.agent.domain.visualGesture
+import com.chavan.wisp.feature.agent.domain.visualAttempt
+import com.chavan.wisp.feature.agent.domain.fitsPicture
 import com.chavan.wisp.feature.agent.domain.imageTokens
 import com.chavan.wisp.feature.agent.domain.needsLook
 import kotlinx.coroutines.CancellationException
@@ -84,6 +91,7 @@ class AgentRunner(
     private var dispatchEpoch = 0L
     private var observedRevision = 0L
     private var steps = 0
+    private var saveAttempted = false
     private var sendAttempted = false
     private var taskTokens = 0
     private var taskMicros = 0L
@@ -97,6 +105,7 @@ class AgentRunner(
         }
         job = scope.launch {
             steps = 0
+            saveAttempted = false
             sendAttempted = false
             taskTokens = 0
             taskMicros = 0
@@ -111,6 +120,7 @@ class AgentRunner(
                 Log.w(TAG, "task failed: ${e.javaClass.simpleName}")
                 end = RunState.Failed(e.message ?: e.javaClass.simpleName)
             } finally {
+                service.clearFields()
                 Log.i(TAG, "end state=${end.javaClass.simpleName} steps=$steps model=${modelMs}ms total=${System.currentTimeMillis() - startedAt}ms cost=${usd(taskMicros)}")
                 _pointer.value = null
                 _state.value = end
@@ -154,6 +164,7 @@ class AgentRunner(
     fun reset() { if (job?.isActive != true) _state.value = RunState.Idle }
 
     private suspend fun run(goal: String, plannerVerification: Boolean): RunState {
+        service.resetTouchMode()
         val history = mutableListOf<String>()
         val answers = mutableListOf<String>()
         instantCommand(goal)?.let { instant ->
@@ -182,12 +193,15 @@ class AgentRunner(
         var lastTarget: ScreenElement? = null
         val stalled = StalledTaps()
         val lookApps = mutableSetOf<String>()
+        var priorFrame: FrameSample? = null
+        var unchangedAttempt: String? = null
         while (true) {
             waitIfPaused()
             dispatchEpoch = interruption
             _state.value = RunState.Working(steps + 1, null)
             val t0 = SystemClock.uptimeMillis()
-            var screen = service.readScreen(previous, changeWaitMs(lastAction))
+            val visualMove = priorFrame != null && lastAction?.visualGesture() == true && previous != null
+            var screen = service.readScreen(previous, changeWaitMs(lastAction), visualMove)
             val finish = (lastAction as? Action.Back)?.finishOnReturn
             if (dispatchEpoch != interruption) continue
             if (startPage == null && screen.elements.isNotEmpty() && !needsLook(screen)) startPage = screen
@@ -209,7 +223,7 @@ class AgentRunner(
             if (stalled.shouldStop(lastAction, !changed, screen.app in lookApps || needsLook(screen))) {
                 return RunState.Failed("Three taps on the same target produced no visible change.")
             }
-            if (!changed && (lastAction is Action.Tap || lastAction is Action.LongPress)) {
+            if (!visualMove && !changed && (lastAction is Action.Tap || lastAction is Action.LongPress)) {
                 history[history.lastIndex] = history.last() + " (no visible change)"
                 lastTarget?.let { service.preferTouchAt(it.centerX, it.centerY) }
                 // Taps through accessibility don't reach this app (web games often listen for touches only): use real touches from now on.
@@ -237,6 +251,20 @@ class AgentRunner(
             if (needsLook(screen) || acted is Action.Look) { lookApps += screen.app; service.touchApps += screen.app }
             val shot = if (screen.app in lookApps && screen.app != WispService.OWN_APP) service.screenshot() else null
             val picture = shot?.let { Picture(it.width, it.height, it.scale) }
+            if (visualMove && shot != null && before != null && screen.app == before.app && acted != null) {
+                val changedPixels = shot.sample.changedFrom(requireNotNull(priorFrame))
+                val attempt = visualAttempt(acted, before)
+                if (!changedPixels && attempt != null) {
+                    if (unchangedAttempt == attempt) return RunState.Failed("The same move twice made no visible change.")
+                    unchangedAttempt = attempt
+                    history += "No visible change after $attempt. Check the turn, piece selection and legal targets. Try a different approach."
+                } else {
+                    unchangedAttempt = null
+                    history += "The image changed. Verify the piece or selection in the new image before continuing."
+                }
+                Log.i(TAG, "visual feedback changed=$changedPixels")
+            } else if (acted !is Action.Wait && acted !is Action.Look) unchangedAttempt = null
+            priorFrame = shot?.sample
             val t1 = SystemClock.uptimeMillis()
 
             val day = store.currentUsage().spentMicros
@@ -257,7 +285,7 @@ class AgentRunner(
                 charge(result, t2 - t1)
                 result
             } else {
-                val message = turnMessage(goal, history, screen, answers, driftNote, picture)
+                val message = turnMessage(goal, history, screen, answers, driftNote, picture, shot?.sample)
                 checkBudget(settings.limits, settings.price, steps, taskMicros, day,
                     estimateTokens(SYSTEM_PROMPT, message) + (picture?.let { imageTokens(it.width, it.height) } ?: 0))
                     ?.let { return RunState.Failed(it) }
@@ -275,9 +303,9 @@ class AgentRunner(
                     }
                     // Start the first validated move while the same request drains its usage trailer.
                     // Confirmation, Jev and terminal replies wait until usage has been recorded.
-                    val pending = if (first != null && first !is Action.Done && first !is Action.Ask &&
-                        decisionTarget(first, screen) == null && first !is Action.TapAt &&
-                        first.targetId()?.let { isRisky(screen.labelOf(it)) } != true &&
+                    val pending = if (first != null && first.fitsPicture(picture) && first !is Action.Done && first !is Action.Ask &&
+                        (decisionTarget(first, screen) == null || boardTarget(goal, screen, first, picture)) && first !is Action.TapAt &&
+                        first.targetId()?.let { isRisky(screen.labelOf(it)) || isFormSave(screen.labelOf(it)) } != true &&
                         dispatchEpoch == interruption) {
                         Log.i(TAG, "stream ready step=$steps elapsed=${SystemClock.uptimeMillis() - t1}ms")
                         async { act(first, screen, history) }
@@ -334,6 +362,10 @@ class AgentRunner(
             Log.i(TAG, "step=$steps elements=${screen.elements.size} read=${t1 - t0}ms model=${t2 - t1}ms tokens=${reply.tokens} task=$taskTokens cost=${usd(taskMicros)} actions=${actions.size} shot=${shot?.let { "${it.width}x${it.height}" } ?: "no"}")
             var done = 0
             for (next in actions) {
+                if (!next.fitsPicture(picture)) {
+                    history += "Invalid coordinates. Request look if no screenshot is attached and use points inside it."
+                    break
+                }
                 val id = next.targetId()
                 if (next !is Action.Back && next !is Action.Wait &&
                     !(next is Action.Tap && screen.elements.any { it.id == next.id && it.kind != ElementKind.CHECK && !isRisky(it.label) })
@@ -343,11 +375,39 @@ class AgentRunner(
                     if (dispatchEpoch != interruption || !service.sameWindow()) break
                 }
                 var confirm = next is Action.Type && next.submit && !screen.labelOf(next.id).contains("search", true)
-                val ambiguous = decisionTarget(next, screen)
-                if (settings.useJev && (done > 0 || ambiguous != null)) {
+                val saveLabel = when (next) {
+                    is Action.Tap -> screen.labelOf(next.id)
+                    is Action.TapAt -> service.toScreen(next.x, next.y).let { screen.nearest(it.first, it.second)?.label }
+                    else -> null
+                }
+                val saving = isFormSave(saveLabel) && (service.hasFields() || saveAttempted)
+                if (saving && saveAttempted) return RunState.Failed("Already tried saving. Check the record before trying again.")
+                if (saving && !service.fieldsVerified()) {
+                    history += "Save blocked: at least one typed value is missing or unreadable. Check the fields and fix the missing value first."
+                    Log.i(TAG, "save blocked: field mismatch")
+                    break
+                }
+                val plainSave = saving && next is Action.Tap && saveLabel?.startsWith("save", true) == true &&
+                    screen.elements.none { it.kind != ElementKind.EDIT && isRisky(it.label) }
+                val ambiguous = if (plainSave) null else decisionTarget(next, screen)
+                val boardTap = boardTarget(goal, screen, next, picture)
+                val priorCell = lastTarget
+                if (done > 0 && boardTap) {
+                    // Only continue a two-cell move when selection is visible at the first cell.
+                    val prior = lastAction ?: break
+                    if (done != 1 || shot == null || priorCell == null || !boardTarget(goal, screen, prior, picture)) break
+                    val check = service.screenshot() ?: break
+                    if (dispatchEpoch != interruption || check.scale != shot.scale || check.height != shot.height ||
+                        !service.sameWindow() || !service.targetStillMatches(priorCell)) break
+                    val x = (priorCell.centerX * shot.scale * shot.sample.width / shot.width).toInt()
+                    val y = (priorCell.centerY * shot.scale * shot.sample.height / shot.height).toInt()
+                    if (!check.sample.changedFrom(shot.sample, x to y)) break
+                    Log.i(TAG, "grid selection changed")
+                } else if (!boardTap && settings.useJev && (done > 0 || ambiguous != null)) {
                     val live = if (done > 0) service.batchSnapshot() else screen
                     if (live.app != screen.app || (id != null && live.labelOf(id) != screen.labelOf(id))) break
-                    val gate = gateRequest(decisionState(goal, if (done > 0) lastAction else null, next, live), done > 0)
+                    val prior = if (done > 0) lastAction else null
+                    val gate = gateRequest(decisionState(goal, prior, next, live), done > 0, ambiguous != null)
                     val spent = store.currentUsage().spentMicros
                     if (dispatchEpoch != interruption) break
                     checkBudget(settings.limits, jevPrice, steps, taskMicros, spent, gate.toString().toByteArray().size + 128)
@@ -364,7 +424,7 @@ class AgentRunner(
                     }
                     confirm = confirm || result.text != "continue"
                 }
-                val performed = if (done == 0 && early != null) early!! else act(next, screen, history, confirm)
+                val performed = early?.takeIf { done == 0 } ?: act(next, screen, history, confirm, saving)
                 when (performed) {
                     Acted.STOP -> return RunState.Stopped
                     Acted.RELOOK -> break
@@ -376,6 +436,7 @@ class AgentRunner(
                     }
                 }
                 done++
+                if (saving) break
                 if (done < actions.size && waitIfPaused()) break
             }
             if (done > 1) Log.i(TAG, "batch ran $done of ${actions.size}")
@@ -402,7 +463,7 @@ class AgentRunner(
     }
 
     /** Runs one action the model chose for [screen]: risky check, pointer glide, perform, history. */
-    private suspend fun act(action: Action, screen: Screen, history: MutableList<String>, confirm: Boolean = false): Acted {
+    private suspend fun act(action: Action, screen: Screen, history: MutableList<String>, confirm: Boolean = false, saving: Boolean = false): Acted {
         if (dispatchEpoch != interruption) return Acted.RELOOK
         val label = when (action) {
             is Action.Tap -> screen.labelOf(action.id)
@@ -423,7 +484,7 @@ class AgentRunner(
             if (!answer.await()) return Acted.STOP
             Log.i(TAG, "approval received")
         }
-        val described = action.describe(screen::labelOf)
+        val described = action.describe { id -> screen.labelOf(id).ifBlank { "#$id" } }
         val note = action.why ?: described
         _state.value = RunState.Working(steps, note)
         val target = action.targetId()?.let { id -> screen.elements.firstOrNull { it.id == id } }
@@ -459,9 +520,27 @@ class AgentRunner(
             history += "Step $steps: skipped $described because the target changed. Check the new screen."
             return Acted.RELOOK
         }
+        if (saving && !service.fieldsVerified()) {
+            history += "Save blocked: the fields changed. Recheck them."
+            return Acted.RELOOK
+        }
+        val formBefore = if (saving) service.batchSnapshot() else null
         val t = SystemClock.uptimeMillis()
+        if (saving) saveAttempted = true
         if (sending) sendAttempted = true
         val error = service.perform(action)
+        if (formBefore != null) {
+            val result = service.observeSave(formBefore)
+            Log.i(TAG, "form save=$result")
+            when (result) {
+                SaveStatus.SAVED -> {
+                    history += "The app explicitly confirmed saving. Do not submit this record again."
+                    service.clearFields()
+                }
+                SaveStatus.INVALID -> throw IllegalStateException("The form reported a validation error. Check the fields. I did not retry Save.")
+                SaveStatus.UNKNOWN -> throw IllegalStateException("I could not verify that the record was saved. Check the app before retrying.")
+            }
+        }
         if (requiresApproval && error != null) throw IllegalStateException("Could not verify the approved action. Check the app before retrying.")
         logStep(screen.elements.size, 0, 0, SystemClock.uptimeMillis() - t, 0, action)
         history += "Step $steps: $described" + (action.why?.let { " ($it)" } ?: "") + (error?.let { " → FAILED: $it" } ?: " → done")
