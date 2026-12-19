@@ -9,6 +9,7 @@ Read first: `docs/product.md` (what v0 is), `docs/research.md` (why it works thi
 - `./gradlew :app:assembleDebug`: build
 - `./gradlew :app:testDebugUnitTest`: unit tests (run before every hand-off)
 - `./gradlew :app:installDebug`: install on the connected phone
+- `./gradlew :app:installRelease`: the fast, shrunk build (`com.chavan.wisp`, installs beside the debug app). Signed with the key in `keystore.properties` (copy `keystore.properties.example`); without it, the debug key. The keystore and `keystore.properties` are git-ignored and must never be committed: the repo is public. The `wisp_goal` test trigger works only in debug.
 - Toolchain: AGP 9.5 (built-in Kotlin), Gradle 9.6, JDK 25, compileSdk/targetSdk 37, minSdk 26. Namespace and applicationId `com.chavan.wisp` (debug adds `.debug`).
 - Always use the SDK adb (`$HOME/Library/Android/sdk/platform-tools/adb`), not Homebrew's.
 - Gradle needs network access outside the sandbox for dependency downloads.

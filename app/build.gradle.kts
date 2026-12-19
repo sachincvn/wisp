@@ -4,6 +4,13 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+import java.util.Properties
+
+/** Release key from `keystore.properties` at the project root. Both it and the keystore are git-ignored: this repo is public. */
+val releaseKey: Properties? = rootProject.file("keystore.properties")
+    .takeIf { it.exists() }
+    ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
+
 android {
     namespace = "com.chavan.wisp"
     compileSdk {
@@ -19,6 +26,20 @@ android {
         buildConfigField("String", "REPO_URL", "\"https://github.com/sachincvn/wisp\"")
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseKey != null) {
+                storeFile = rootProject.file(releaseKey.getProperty("storeFile"))
+                storePassword = releaseKey.getProperty("storePassword")
+                keyAlias = releaseKey.getProperty("keyAlias")
+                keyPassword = releaseKey.getProperty("keyPassword")
+            } else {
+                // No key on this machine: sign with the debug key so a fast release build still installs for testing.
+                initWith(getByName("debug"))
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
@@ -26,6 +47,7 @@ android {
         }
         release {
             optimization { enable = true }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {
