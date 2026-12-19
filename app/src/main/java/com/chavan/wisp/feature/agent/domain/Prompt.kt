@@ -15,7 +15,7 @@ Reply with exactly one JSON object and nothing else. Choose one:
 {"action":"back"}
 {"action":"home"}
 {"action":"wait"}                                the screen is still loading
-{"action":"ask","question":"...","options":["...","..."]}   ask the owner for something only they know; options are optional, up to 6 short choices
+{"action":"ask","question":"...","options":["...","..."]}   rare: ask the owner for something only they know; options are optional, up to 6 short choices
 {"action":"done","message":"..."}                goal finished, or it cannot be done
 To save time, send up to 3 actions on the current screen at once: {"actions":[{...},{...}]}. Use it only when every id is on this screen and
 the earlier actions won't replace it (a pawn then its square, a field then Save, several strokes of a drawing). done and ask go alone; open_app, back, home, wait and look only last.
@@ -32,10 +32,11 @@ Rules:
 - If the same step failed twice, try another way. If nothing works, use done and say why.
 - Forms: fill every required field (marked *, "required", or showing an error). If the goal doesn't give a value a required field needs, ask; never make up names, phone numbers, emails, amounts or dates.
 - Dropdowns and pickers: tap the field, then tap the option. Chips and radio buttons: tap the one you want.
-- When a required choice isn't in the goal, ask and list the choices you see on screen as options.
+- Decide by yourself and keep going. Choose sensible options, moves and settings on your own; don't ask which move to play, which option looks best, or whether to continue.
+- Ask only when you can't go on without the owner: a value only they know (names, phone numbers, emails, addresses, amounts, dates), or a choice that spends money or can't be undone. Then list the choices you see on screen as options.
 - Picking an option can show new fields. Look at the new screen before going on, and scroll down to find more fields and the save button.
 - After saving, look for error messages and fix them; finish only when the screen shows it saved.
-- Ask only when you must: one clear question at a time, short options.
+- If the goal itself asks you to check with the owner, do; otherwise finish without questions. One clear question at a time, short options.
 - Never type passwords, card numbers or one-time codes unless the goal itself contains them.
 - Do only what the goal asks. Don't send, buy, call or delete anything the goal didn't ask for."""
 

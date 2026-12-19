@@ -91,6 +91,13 @@ class DrawTest {
     }
 }
 
+class PromptRulesTest {
+    @Test fun asksOnlyWhenBlocked() {
+        assertTrue(SYSTEM_PROMPT.contains("Decide by yourself and keep going"))
+        assertTrue(SYSTEM_PROMPT.contains("Ask only when you can't go on without the owner"))
+    }
+}
+
 class AskParseTest {
     @Test fun parsesQuestionWithOptions() = assertEquals(
         Action.Ask("Which source?", listOf("Website", "Referral")),

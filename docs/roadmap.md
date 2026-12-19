@@ -1,6 +1,6 @@
 # Wisp roadmap
 
-**Status (20 Dec 2026):** Phase 0 ✅ · Phase 1 ✅ · Phase 2 🔨 (✅ instant commands, latency readout, type+submit, prompt caching, retries, batched actions · ⏳ decider lane, streaming, battery exemption, exit check) · Phase 4 started (screenshots, tap by position, drag). Thinking is off on Haiku/Sonnet for speed. Look: dark monochrome, Inter set up like iOS, pointer icon (see `design.md`). Not pushed to GitHub since 563511d (waiting on the owner).
+**Status (20 Dec 2026):** Phase 0 ✅ · Phase 1 ✅ · Phase 2 🔨 (✅ instant commands, latency readout, type+submit, prompt caching, retries, batched actions · ⏳ decider lane, streaming, battery exemption, exit check) · Phase 4 started (screenshots, tap by position, drag). Thinking is off on Haiku/Sonnet for speed. Wisp finishes without follow-up questions unless truly blocked. Look: dark monochrome, Inter set up like iOS, pointer icon (see `design.md`). Not pushed to GitHub since 563511d (waiting on the owner).
 
 The goal is a phone agent as fast and dependable as Freefall on the Mac or OpenAI's Skydive. We build it in phases, and each phase ends with something tested on the real phone. We don't start a phase until the previous one meets its exit check.
 
