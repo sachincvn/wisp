@@ -6,7 +6,7 @@ This file lists only what is different in Wisp.
 
 ## Brand
 - **Dark, monochrome**: near-black screens (`#0A0A0B`, cards `#17171A`), white (`#F5F5F7`) is the accent, greys for secondary. Colour only carries meaning: green done, orange warning, red stop. The app is always dark.
-- **Font: Inter** (variable, `res/font/inter.ttf`, OFL), weights 400/500/600/700.
+- **Font: Geist** (variable, `res/font/geist.ttf`, OFL), weights 400/500/600/700.
 - Wallpaper (Material You) is used on Android 12+ when the user picks it later; v0 ships the monochrome palette only.
 
 ## Screens in v0
@@ -26,4 +26,4 @@ Callytics-style settings on ReadFirst's tokens: grey page, white rounded cards, 
 - All strings in `res/values/strings.xml` (English only in v0; add languages later the ReadFirst way).
 
 ## Brand mark
-`WispMark` (`core/designsystem/component/WispMark.kt`, same shape as `ic_launcher_foreground.xml`): a rounded pointer whose tail curls into a wisp, with a spark at the tip. Used for the launcher icon, the floating bubble, the panel header and the example rows; the on-screen action cursor uses the same pointer shape in the brand colour.
+`WispMark` (`core/designsystem/component/WispMark.kt`, same shape as `ic_launcher_foreground.xml`): one bold rounded pointer, white on black. Used for the launcher icon, the floating bubble, the panel header and the example rows; the on-screen action cursor uses the same pointer shape in the brand colour.

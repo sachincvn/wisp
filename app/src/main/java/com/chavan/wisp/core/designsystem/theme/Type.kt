@@ -11,11 +11,11 @@ import com.chavan.wisp.R
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-// One variable font file (Inter, OFL), one entry per weight the app uses.
+// One variable font file (Geist, OFL), one entry per weight the app uses.
 @OptIn(ExperimentalTextApi::class)
-private fun inter(weight: Int) = Font(R.font.inter, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
+private fun geist(weight: Int) = Font(R.font.geist, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
 
-val Inter = FontFamily(inter(400), inter(500), inter(600), inter(700))
+val Geist = FontFamily(geist(400), geist(500), geist(600), geist(700))
 
 private val Base = Typography(
     displaySmall = TextStyle(fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em),
@@ -31,12 +31,12 @@ private val Base = Typography(
 )
 
 val Typography = Base.run {
-    fun TextStyle.inter() = copy(fontFamily = Inter)
+    fun TextStyle.geist() = copy(fontFamily = Geist)
     copy(
-        displayLarge = displayLarge.inter(), displayMedium = displayMedium.inter(), displaySmall = displaySmall.inter(),
-        headlineLarge = headlineLarge.inter(), headlineMedium = headlineMedium.inter(), headlineSmall = headlineSmall.inter(),
-        titleLarge = titleLarge.inter(), titleMedium = titleMedium.inter(), titleSmall = titleSmall.inter(),
-        bodyLarge = bodyLarge.inter(), bodyMedium = bodyMedium.inter(), bodySmall = bodySmall.inter(),
-        labelLarge = labelLarge.inter(), labelMedium = labelMedium.inter(), labelSmall = labelSmall.inter(),
+        displayLarge = displayLarge.geist(), displayMedium = displayMedium.geist(), displaySmall = displaySmall.geist(),
+        headlineLarge = headlineLarge.geist(), headlineMedium = headlineMedium.geist(), headlineSmall = headlineSmall.geist(),
+        titleLarge = titleLarge.geist(), titleMedium = titleMedium.geist(), titleSmall = titleSmall.geist(),
+        bodyLarge = bodyLarge.geist(), bodyMedium = bodyMedium.geist(), bodySmall = bodySmall.geist(),
+        labelLarge = labelLarge.geist(), labelMedium = labelMedium.geist(), labelSmall = labelSmall.geist(),
     )
 }

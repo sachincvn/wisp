@@ -1,10 +1,6 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Wisp mark: a rounded pointer whose tail curls into a wisp, with a spark at the tip. -->
-    <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="7"
-        android:strokeLineJoin="round" android:pathData="M36.1,32.3 L70.6,52.0 L55.5,55.5 L47.9,69.8 Z" />
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.6" android:strokeLineCap="round"
-        android:pathData="M50.4,75.4 C60.1,79.2 70.8,76.9 76.2,68.3" />
-    <path android:fillColor="#FFFFFF" android:pathData="M71.8,28.2 L74.0,34.0 L79.8,36.1 L74.0,38.3 L71.8,44.1 L69.7,38.3 L63.9,36.1 L69.7,34.0 Z" />
+    <path android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="9"
+        android:strokeLineJoin="round" android:pathData="M40,34 L76,52 L58,57 L50,75 Z" />
 </vector>
