@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wisp</string>
+    <string name="service_label">Wisp helper</string>
+    <string name="service_description">Wisp reads what is on your screen and taps, types and scrolls to do what you ask. Screen text is sent only to the AI provider you choose, with your own key.</string>
+
+    <string name="setup_subtitle">Type it. Wisp taps it.</string>
+    <string name="status_card_off_title">Turn on Wisp helper</string>
+    <string name="status_card_off_body">Wisp needs Accessibility to read the screen and tap for you. It reads only while it works on a task you typed.</string>
+    <string name="status_card_key_title">Add your API key</string>
+    <string name="status_card_key_body">Wisp uses your own model and key. Pick a provider below, then add the key.</string>
+    <string name="status_card_ready_title">Wisp is ready</string>
+    <string name="status_card_ready_body">Tap the floating bubble on any app and type what you want done.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="access_restricted_hint">Switch greyed out as \"Restricted setting\"? App info → ⋮ → Allow restricted settings.</string>
+    <string name="section_model">Model</string>
+    <string name="model_footer">Screen text is sent only to this provider, with your key.</string>
+    <string name="provider_label">Provider</string>
+    <string name="model_label">Model</string>
+    <string name="not_set">Not set</string>
+    <string name="key_label">API key</string>
+    <string name="key_saved_value">Saved</string>
+    <string name="add_key">Add key</string>
+    <string name="key_placeholder">Paste your %1$s key</string>
+    <string name="key_note">Stored encrypted on this phone. Saving replaces the old key.</string>
+    <string name="base_url_label">Base URL</string>
+    <string name="section_limits">Limits</string>
+    <string name="limits_footer">A task stops before it would go over any limit, so one run can\'t use up your key.</string>
+    <string name="used_today_title">Used today</string>
+    <string name="used_today">%1$s of %2$s</string>
+    <string name="tokens_value">%1$s tokens</string>
+    <string name="limit_reply">Reply length</string>
+    <string name="limit_reply_note">The most tokens the model may write in one step (256–16,000).</string>
+    <string name="limit_task">Per task</string>
+    <string name="limit_task_note">A task stops when it would go over this many tokens.</string>
+    <string name="limit_day">Per day</string>
+    <string name="limit_day_note">All tasks together, reset at midnight.</string>
+    <string name="limit_steps">Steps per task</string>
+    <string name="limit_steps_note">Stops a task that goes in circles (1–100).</string>
+    <string name="save">Save</string>
+
+    <string name="bubble_open">Open Wisp</string>
+    <string name="prompt_hint">What should I do?</string>
+    <string name="go">Go</string>
+    <string name="stop">Stop</string>
+    <string name="allow">Allow</string>
+    <string name="close">Close</string>
+    <string name="status_ready">Ready</string>
+    <string name="status_no_setup">Add a model and key in the Wisp app first.</string>
+    <string name="status_thinking">Step %1$d · Looking at the screen…</string>
+    <string name="status_step">Step %1$d · %2$s</string>
+    <string name="status_confirm">%1$s?</string>
+    <string name="status_stopped">Stopped.</string>
+    <string name="status_error">Couldn\'t finish: %1$s</string>
+</resources>

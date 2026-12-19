@@ -1,0 +1,69 @@
+# Research: a Freefall-style agent on Android
+
+Date: 19 Dec 2026. Sources: a hands-on look at the Freefall repo (github.com/walidboulanouar/freefall, v0.3.0, cloned and tested 19 Dec 2026) plus platform knowledge. Re-check the Play policy and Android 16/17 changes before release.
+
+## 1. What Freefall does (the thing we copy)
+- A voice and screen agent for Mac (Windows and Linux in preview). You say what you want; it looks at the screen and clicks or types for you, in real time.
+- Works with any model: OpenAI, Anthropic, Gemini, OpenRouter, or a local model. The user brings the key.
+- Split brain: a big model plans, and a fast "decider" handles quick judgments. It starts acting while you are still talking.
+- The model answers in short command lines (`open "Safari"`, `done "Safari is open"`), not free text. The app parses them and dispatches each one.
+- Safety: a dry-run mode that only shows where it would act; Esc twice stops everything; risky steps ask first; a run whose every line is refused stops after three turns.
+- Permissions: Screen Recording + Accessibility (+ microphone). The app is unsigned, so the first launch needs "Open Anyway".
+- Test status on 19 Dec 2026: the Python suite passes locally except one test that breaks on this Mac's curl version; the latest main build fails 2 of 5,135 tests on Windows only (an "everyday requests" benchmark: open Safari).
+
+## 2. Is it possible on phones?
+| | Android | iOS |
+|---|---|---|
+| Read any app's screen | Yes: AccessibilityService gives the UI tree (text, buttons, bounds) | No. ReplayKit can stream pixels but nothing can act on them |
+| Act in any app | Yes: `performAction` (click, set text, scroll) and `dispatchGesture` (tap/swipe anywhere), plus Back/Home/Recents | No API. Only Shortcuts/App Intents that apps choose to expose |
+| Floating window over other apps | Yes: `TYPE_ACCESSIBILITY_OVERLAY` from the accessibility service (no extra permission) or `SYSTEM_ALERT_WINDOW` | No |
+| Store | Play allows it only with a review and a clear disclosure; sideload works | Not allowed |
+
+**Decision: Android only.** iOS cannot control other apps without a Mac attached (XCUITest/WebDriverAgent), which is a developer setup, not a product.
+
+## 3. Android building blocks we use
+| Need | API | Notes |
+|---|---|---|
+| See the screen | `AccessibilityService.rootInActiveWindow` → walk `AccessibilityNodeInfo` | Structured and cheap: a screen is ~1–3K tokens of text instead of an image. Banking apps and `FLAG_SECURE` screens may hide content: expected |
+| Tap | `node.performAction(ACTION_CLICK)` on the nearest clickable ancestor; fall back to `dispatchGesture` at the bounds' centre | |
+| Type | `ACTION_SET_TEXT` on an editable node | Replaces the field's text |
+| Scroll | `ACTION_SCROLL_FORWARD/BACKWARD` on a scrollable node; fall back to a swipe gesture | |
+| Back / Home / Recents / Notifications | `performGlobalAction` | |
+| Open an app | Launcher intent by app label (`<queries>` launcher intent, no `QUERY_ALL_PACKAGES`) | |
+| Floating input | A Compose view in a `TYPE_ACCESSIBILITY_OVERLAY` window, added by the service | Needs no overlay permission; it exists only while the service is on |
+| Know when the screen settled | Track the last accessibility event time; read the screen after ~300 ms of quiet (2.5 s max) | |
+
+Not needed for v0: MediaProjection (screenshots). Add it later only for screens with no usable tree (games, canvases, some Flutter apps).
+
+## 4. Prior art (Android phone agents)
+- **DroidRun**, **AppAgent** (Tencent), **Mobile-Agent** (Alibaba), **AutoGLM** (Zhipu): all read the accessibility tree and/or screenshots, number the elements, and let the model pick an action by number. That's the pattern we follow.
+- Google's Gemini is moving toward the same thing on Android, as a system feature.
+
+## 5. Permissions and policy
+- **Accessibility service**: the user turns it on in Settings > Accessibility. On Android 13+ sideloaded apps first need App info > ⋮ > **Allow restricted settings**.
+- **Internet**: normal permission.
+- **Play Store**: AccessibilityService for non-accessibility use needs the `isAccessibilityTool=false` declaration, a prominent in-app disclosure, and policy review. Plan for possible rejection; ship as a sideloaded APK first.
+- No `SYSTEM_ALERT_WINDOW`, no `QUERY_ALL_PACKAGES`, no microphone in v0.
+
+## 6. Models and keys
+- The user picks a provider, types the model name and pastes their key in the app. The key is encrypted with an Android Keystore AES key and never leaves the phone except to that provider.
+- Two wire formats cover everything:
+  - **OpenAI-compatible** `POST {base}/chat/completions`: OpenAI (`https://api.openai.com/v1`), Gemini (`https://generativelanguage.googleapis.com/v1beta/openai`), OpenRouter (`https://openrouter.ai/api/v1`), and local servers.
+  - **Anthropic** `POST https://api.anthropic.com/v1/messages`, headers `x-api-key`, `anthropic-version: 2026-10-21`. Read only `content[]` blocks with `type == "text"`. Current IDs: `claude-opus-5-5` (default), `claude-sonnet-5-5`, `claude-haiku-5-5` (cheapest, good for a phone loop). Thinking can't be turned off on Opus 5.5, so we send `output_config.effort = "low"` to keep tokens down.
+- The model replies with **one JSON action** per turn (see `docs/architecture.md`). We send one stateless user message per turn (goal + last 8 steps + current screen) instead of a growing chat, so each call costs about the same.
+
+## 7. Token caps (so one task can't use up the key)
+| Cap | Default | What happens |
+|---|---|---|
+| Max reply tokens | 1,024 | Sent as `max_tokens` on every call |
+| Per-task budget | 30,000 tokens | Checked before each call (estimate) and after (real `usage`); the task stops with a clear message |
+| Daily budget | 300,000 tokens | Same check, stored per calendar day |
+| Max steps per task | 25 | Stops loops that go nowhere |
+| Screen text sent | 150 elements, 80 chars each | Keeps one turn around 1–3K tokens |
+
+All caps are editable in the app.
+
+## 8. Risks
+- The phone is a real phone: a wrong tap can send a message or place a call. v0 asks before tapping anything labelled send, pay, buy, call, delete, post, order, confirm or transfer, and the overlay has a Stop button that works at any step.
+- OEM battery killers (Xiaomi, Samsung, Oppo…) can turn the accessibility service off; ReadFirst's `KeepAlive` steps apply here too (later).
+- Some apps hide their tree or use custom drawing; the agent will say it can't see the screen. Screenshots + a vision model are the later fix.

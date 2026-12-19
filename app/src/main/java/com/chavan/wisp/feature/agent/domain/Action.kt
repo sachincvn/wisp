@@ -1,0 +1,73 @@
+package com.chavan.wisp.feature.agent.domain
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+enum class Direction { UP, DOWN, LEFT, RIGHT }
+
+sealed interface Action {
+    val why: String?
+
+    data class Tap(val id: Int, override val why: String? = null) : Action
+    data class LongPress(val id: Int, override val why: String? = null) : Action
+    data class Type(val id: Int, val text: String, override val why: String? = null) : Action
+    data class Scroll(val id: Int?, val direction: Direction, override val why: String? = null) : Action
+    data class OpenApp(val name: String, override val why: String? = null) : Action
+    data class Back(override val why: String? = null) : Action
+    data class Home(override val why: String? = null) : Action
+    data class Wait(override val why: String? = null) : Action
+    data class Done(val message: String, override val why: String? = null) : Action
+}
+
+fun parseAction(reply: String): Action {
+    val start = reply.indexOf('{')
+    val end = reply.lastIndexOf('}')
+    require(start >= 0 && end > start) { "no JSON object in reply" }
+    val obj: JsonObject = runCatching { Json.parseToJsonElement(reply.substring(start, end + 1)).jsonObject }
+        .getOrElse { throw IllegalArgumentException("reply is not valid JSON") }
+
+    fun str(key: String) = obj[key]?.jsonPrimitive?.contentOrNull
+    fun int(key: String) = obj[key]?.jsonPrimitive?.intOrNull
+    fun id() = requireNotNull(int("id")) { "missing id" }
+    val why = str("why")
+
+    return when (val name = str("action")?.lowercase()) {
+        "tap", "click" -> Action.Tap(id(), why)
+        "long_press" -> Action.LongPress(id(), why)
+        "type" -> Action.Type(id(), requireNotNull(str("text")) { "missing text" }, why)
+        "scroll" -> Action.Scroll(
+            int("id"),
+            Direction.entries.firstOrNull { it.name.equals(str("direction"), ignoreCase = true) } ?: Direction.DOWN,
+            why,
+        )
+        "open_app" -> Action.OpenApp(requireNotNull(str("name")) { "missing name" }, why)
+        "back" -> Action.Back(why)
+        "home" -> Action.Home(why)
+        "wait" -> Action.Wait(why)
+        "done" -> Action.Done(str("message").orEmpty(), why)
+        else -> throw IllegalArgumentException("unknown action '$name'")
+    }
+}
+
+private val riskyWords = Regex(
+    "\\b(send|pay|payment|buy|purchase|order|call|dial|delete|remove|post|publish|transfer|confirm|checkout|uninstall)\\b",
+    RegexOption.IGNORE_CASE,
+)
+
+fun isRisky(label: String): Boolean = riskyWords.containsMatchIn(label)
+
+fun Action.describe(labelOf: (Int) -> String): String = when (this) {
+    is Action.Tap -> "Tap '${labelOf(id)}'"
+    is Action.LongPress -> "Long-press '${labelOf(id)}'"
+    is Action.Type -> "Type \"$text\""
+    is Action.Scroll -> "Scroll ${direction.name.lowercase()}"
+    is Action.OpenApp -> "Open $name"
+    is Action.Back -> "Back"
+    is Action.Home -> "Home"
+    is Action.Wait -> "Wait"
+    is Action.Done -> "Done"
+}
