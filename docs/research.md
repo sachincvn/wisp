@@ -73,3 +73,10 @@ All caps are editable in the app.
 - **Jev (TypeSafe "System One", `typesafe/jev-1.14` via OpenRouter):** Freefall uses it as a fast *decider*: typed yes/no and pick-one questions (`risk`, `step_done`, `needs_replan`, `addressed_to_agent`) that fail closed. Wisp doesn't need it to understand the screen, because the accessibility tree is already text. Planned for Phase 2 as an optional decider lane, next to Haiku 5.5, measured against the main model on the exit-check tasks.
 - **Cost display:** prices for Anthropic models are from the list prices of Nov 2026; the cap uses the provider's real token counts, so what Wisp shows matches the bill except for rounding and provider-side discounts.
 
+## 10. Device-test findings (20 Dec 2026, Moto g52, Haiku 5.5)
+- **Stale and blank screens were the main cause of "confused" runs**, not the model: screens were read mid-transition. Now `settle(previous)` waits for the screen to differ from the one we acted on (1 s, 3 s after `wait`), and `readScreen` polls up to 1.5 s for content.
+- **Success was reported as failure**: `perform` used `?.let { tap() } ?: "no element"`, and `tap()` returns null on success. Never put `?:` after a call whose null means success.
+- **Flutter apps** (e.g. Leadrat) can accept `ACTION_CLICK` and ignore it. A tap that leaves the screen unchanged is told to the model as "(no visible change)" and the next tap at that spot is a real gesture.
+- Dark mode (Settings > Display > Dark theme): 4 steps, ~8.5 s, <$0.001 after the fixes (was 16 steps). The model's own "why" note goes into the step history, or Haiku claims "already on" after switching it on itself.
+- Device tests run without adb taps: debug builds accept `am start -n com.chavan.wisp.debug/com.chavan.wisp.MainActivity --es wisp_goal "…"`, and Wisp itself does the tapping. Don't start one while the owner is using the phone: only one task runs at a time and a second start is ignored.
+

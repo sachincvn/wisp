@@ -116,6 +116,11 @@
     <string name="panel_needs_ok">Needs your OK</string>
     <string name="panel_done">Done</string>
     <string name="panel_problem">Couldn\'t finish</string>
+    <string name="bubble_pause">Pause Wisp</string>
+    <string name="panel_paused">Paused at step %1$d</string>
+    <string name="panel_note_paused">Paused so you can look. Continue, stop, or type a new instruction to replace this task.</string>
+    <string name="change_hint">Change the task…</string>
+    <string name="resume">Continue</string>
     <string name="minimise">Minimise</string>
     <string name="close">Close</string>
     <string name="status_ready">Ready</string>

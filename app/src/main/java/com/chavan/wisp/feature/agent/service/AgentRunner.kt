@@ -14,6 +14,8 @@ import com.chavan.wisp.feature.agent.domain.describe
 import com.chavan.wisp.feature.agent.domain.estimateTokens
 import com.chavan.wisp.feature.agent.domain.isRisky
 import com.chavan.wisp.feature.agent.domain.instantCommand
+import com.chavan.wisp.feature.agent.domain.Screen
+import com.chavan.wisp.feature.agent.domain.ScreenElement
 import com.chavan.wisp.feature.agent.domain.parseAction
 import com.chavan.wisp.feature.agent.domain.toMicros
 import com.chavan.wisp.feature.agent.domain.usd
@@ -25,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,6 +52,9 @@ class AgentRunner(
     private val _pointer = MutableStateFlow<Pointer?>(null)
     val pointer: StateFlow<Pointer?> = _pointer
     val state: StateFlow<RunState> = _state
+    private val _paused = MutableStateFlow(false)
+    /** Paused while the user has the panel open mid-task: it covers part of the screen, so no taps happen under it. */
+    val paused: StateFlow<Boolean> = _paused
     private var job: Job? = null
     private var steps = 0
     private var taskTokens = 0
@@ -72,6 +78,7 @@ class AgentRunner(
                 Log.w(TAG, "task failed", e)
                 end = RunState.Failed(e.message ?: e.javaClass.simpleName)
             } finally {
+                Log.i(TAG, "end state=${end.javaClass.simpleName} steps=$steps model=${modelMs}ms total=${System.currentTimeMillis() - startedAt}ms cost=${usd(taskMicros)} detail=${(end as? RunState.Finished)?.message ?: (end as? RunState.Failed)?.reason ?: ""}")
                 _pointer.value = null
                 _state.value = end
                 withContext(NonCancellable) { record(goal.trim(), end, startedAt) }
@@ -79,7 +86,23 @@ class AgentRunner(
         }
     }
 
+    fun pause() { if (job?.isActive == true) _paused.value = true }
+
+    fun resume() { _paused.value = false }
+
+    /** Stops the running task, if any, and starts [goal] once it has ended. */
+    fun replace(goal: String) {
+        if (goal.isBlank()) return
+        val old = job
+        stop()
+        scope.launch {
+            old?.join()
+            start(goal)
+        }
+    }
+
     fun stop() {
+        _paused.value = false
         job?.cancel()
         (_state.value as? RunState.Confirm)?.answer?.complete(false)
         _state.value = RunState.Stopped
@@ -103,10 +126,20 @@ class AgentRunner(
         val settings = store.current()
         if (!settings.isReady) return RunState.NotSetUp
         var badReplies = 0
+        var previous: Screen? = null
+        var lastAction: Action? = null
+        var lastTarget: ScreenElement? = null
         while (true) {
+            waitIfPaused()
             _state.value = RunState.Working(steps + 1, null)
             val t0 = SystemClock.uptimeMillis()
-            service.settle()
+            val changed = service.settle(previous, changeMs = if (lastAction is Action.Wait) 3_000 else 1_000)
+            if (!changed && (lastAction is Action.Tap || lastAction is Action.LongPress)) {
+                history[history.lastIndex] = history.last() + " (no visible change)"
+                lastTarget?.let { service.preferTouchAt(it.centerX, it.centerY) }
+            }
+            previous = null
+            lastAction = null
             val screen = service.readScreen()
             val message = turnMessage(goal, history, screen)
             val t1 = SystemClock.uptimeMillis()
@@ -131,7 +164,7 @@ class AgentRunner(
                 continue
             }
             if (action is Action.Done) {
-                logStep(screen.elements.size, t1 - t0, t2 - t1, 0, reply.tokens, action)
+                logStep(screen.elements.size, t1 - t0, t2 - t1, 0, reply.tokens, action, screen.app)
                 return RunState.Finished(action.message)
             }
 
@@ -159,15 +192,28 @@ class AgentRunner(
             }?.let { id -> screen.elements.firstOrNull { it.id == id } }
             _pointer.value = Pointer(target?.centerX, target?.centerY, note, press = target != null)
             if (target != null) delay(GLIDE_MS.toLong()) // let the arrow arrive so the user sees what is about to be pressed
+            // The user may have changed things while paused: look at the screen again instead of acting on a stale one.
+            if (waitIfPaused()) { _pointer.value = null; continue }
             val error = service.perform(action)
             val t3 = SystemClock.uptimeMillis()
-            logStep(screen.elements.size, t1 - t0, t2 - t1, t3 - t2, reply.tokens, action)
-            history += "Step $steps: $described" + (error?.let { " → FAILED: $it" } ?: " → done")
+            logStep(screen.elements.size, t1 - t0, t2 - t1, t3 - t2, reply.tokens, action, "${screen.app} | $described${error?.let { " FAILED $it" } ?: ""}")
+            history += "Step $steps: $described" + (action.why?.let { " ($it)" } ?: "") + (error?.let { " → FAILED: $it" } ?: " → done")
+            if (error == null) {
+                previous = screen
+                lastAction = action
+                lastTarget = target
+            }
         }
     }
 
-    private fun logStep(elements: Int, readMs: Long, modelMs: Long, actMs: Long, tokens: Int, action: Action) =
-        Log.i(TAG, "step=$steps elements=$elements read=${readMs}ms model=${modelMs}ms act=${actMs}ms tokens=$tokens task=$taskTokens cost=${usd(taskMicros)} action=${action.javaClass.simpleName}")
+    private suspend fun waitIfPaused(): Boolean {
+        if (!_paused.value) return false
+        _paused.first { !it }
+        return true
+    }
+
+    private fun logStep(elements: Int, readMs: Long, modelMs: Long, actMs: Long, tokens: Int, action: Action, what: String) =
+        Log.i(TAG, "step=$steps elements=$elements read=${readMs}ms model=${modelMs}ms act=${actMs}ms tokens=$tokens task=$taskTokens cost=${usd(taskMicros)} action=${action.javaClass.simpleName} what=$what")
 
     private suspend fun record(goal: String, end: RunState, startedAt: Long) {
         val (outcome, message) = when (end) {

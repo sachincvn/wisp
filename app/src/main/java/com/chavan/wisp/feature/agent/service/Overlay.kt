@@ -79,6 +79,8 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import android.view.KeyEvent
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.rounded.PlayArrow
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -97,6 +99,7 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
     private val windowManager = service.getSystemService(WindowManager::class.java)
     private val owner = OverlayOwner()
     private val open = MutableStateFlow(false)
+    private val asked = MutableStateFlow<String?>(null)
     private var bubbleView: ComposeView? = null
     private var panelView: View? = null
     private var cursorView: ComposeView? = null
@@ -131,14 +134,20 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
         bubbleView = compose {
             val state by runner.state.collectAsState()
             val isOpen by open.collectAsState()
+            val paused by runner.paused.collectAsState()
             val working = state is RunState.Working
             LaunchedEffect(state) {
                 if (state is RunState.Confirm || state is RunState.Finished || state is RunState.Failed || state is RunState.NotSetUp) open.value = true
             }
-            LaunchedEffect(isOpen && !working) { setPanel(isOpen && !working) }
-            if (!isOpen || working) {
+            // Mid-task the panel only shows while paused, so the agent never taps underneath it.
+            val panelUp = isOpen && (!working || paused)
+            LaunchedEffect(panelUp) { setPanel(panelUp) }
+            if (!panelUp) {
                 Box(Modifier.padding(12.dp)) {
-                    Launcher(working, onTap = { if (working) runner.stop() else open.value = true }, moveBy = ::moveBubble)
+                    Launcher(working, moveBy = ::moveBubble) {
+                        if (working) runner.pause()
+                        open.value = true
+                    }
                 }
             }
         }.also { windowManager.addView(it, bubbleParams) }
@@ -173,11 +182,20 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
             setViewTreeSavedStateRegistryOwner(owner)
             addView(compose {
                 val state by runner.state.collectAsState()
+                val paused by runner.paused.collectAsState()
                 PanelHost(
                     state = state,
-                    runner = runner,
-                    onMinimise = { open.value = false },
-                    onClose = { open.value = false; runner.reset() },
+                    paused = paused,
+                    asked = asked.collectAsState().value,
+                    onSend = { goal ->
+                        asked.value = goal
+                        if (paused || state is RunState.Working) { open.value = false; runner.replace(goal) } else runner.start(goal)
+                    },
+                    onAllow = { (state as? RunState.Confirm)?.answer?.complete(true) },
+                    onContinue = { open.value = false; runner.resume() },
+                    onStop = runner::stop,
+                    onMinimise = { open.value = false; runner.resume() },
+                    onClose = { open.value = false; asked.value = null; if (paused) runner.resume() else runner.reset() },
                     moveBy = ::movePanel,
                 )
             })
@@ -231,62 +249,69 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
 }
 
 @Composable
-private fun Launcher(working: Boolean, onTap: () -> Unit, moveBy: (Float, Float) -> Unit) {
-    val label = stringResource(if (working) R.string.stop else R.string.bubble_open)
+private fun Launcher(working: Boolean, moveBy: (Float, Float) -> Unit, onTap: () -> Unit) {
+    val label = stringResource(if (working) R.string.bubble_pause else R.string.bubble_open)
     val haptic = LocalHapticFeedback.current
+    // 40dp visual inside a 48dp touch target.
     Box(
         Modifier
-            .size(52.dp)
-            .shadow(6.dp, CircleShape)
-            .background(MaterialTheme.colorScheme.primary, CircleShape)
+            .size(48.dp)
             .semantics { contentDescription = label }
             .pointerInput(Unit) { detectDragGestures { change, drag -> change.consume(); moveBy(drag.x, drag.y) } }
-            .clickable { if (working) haptic.performHapticFeedback(HapticFeedbackType.Reject); onTap() },
+            .clickable(interactionSource = null, indication = null) { haptic.performHapticFeedback(HapticFeedbackType.ContextClick); onTap() },
         contentAlignment = Alignment.Center,
     ) {
-        if (working) {
-            CircularProgressIndicator(Modifier.size(40.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
-            Icon(Icons.Rounded.Stop, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
-        } else {
-            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(25.dp))
+        Box(
+            Modifier
+                .size(40.dp)
+                .shadow(4.dp, CircleShape)
+                .background(MaterialTheme.colorScheme.primary, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (working) CircularProgressIndicator(Modifier.size(34.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 1.5.dp)
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
         }
     }
 }
 
 @Composable
-private fun PanelHost(state: RunState, runner: AgentRunner, onMinimise: () -> Unit, onClose: () -> Unit, moveBy: (Float) -> Unit) {
-    var asked by rememberSaveable { mutableStateOf<String?>(null) }
+private fun PanelHost(
+    state: RunState,
+    paused: Boolean,
+    asked: String?,
+    onSend: (String) -> Unit,
+    onAllow: () -> Unit,
+    onContinue: () -> Unit,
+    onStop: () -> Unit,
+    onMinimise: () -> Unit,
+    onClose: () -> Unit,
+    moveBy: (Float) -> Unit,
+) {
     val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     AnimatedVisibility(
         visibleState = shown,
         enter = fadeIn(tween(200)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 3 },
     ) {
-        Panel(
-            state = state,
-            asked = asked,
-            onSend = { goal -> asked = goal; runner.start(goal) },
-            onAllow = { (state as? RunState.Confirm)?.answer?.complete(true) },
-            onStop = runner::stop,
-            onMinimise = onMinimise,
-            onClose = { asked = null; onClose() },
-            moveBy = moveBy,
-        )
+        Panel(state, paused, asked, onSend, onAllow, onContinue, onStop, onMinimise, onClose, moveBy)
     }
 }
 
 @Composable
 private fun Panel(
     state: RunState,
+    paused: Boolean,
     asked: String?,
     onSend: (String) -> Unit,
     onAllow: () -> Unit,
+    onContinue: () -> Unit,
     onStop: () -> Unit,
     onMinimise: () -> Unit,
     onClose: () -> Unit,
     moveBy: (Float) -> Unit,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val answer = statusText(state)
+    val working = paused && state is RunState.Working
+    val answer = if (working) (state as RunState.Working).status else statusText(state)
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -315,7 +340,7 @@ private fun Panel(
                     Spacer(Modifier.width(Spacing.sm))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(headline(state), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (working) stringResource(R.string.panel_paused, (state as RunState.Working).step) else headline(state), style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = onMinimise) { Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.minimise), tint = muted) }
                     IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, stringResource(R.string.close), tint = muted) }
@@ -328,9 +353,22 @@ private fun Panel(
                 }
             }
             Column(Modifier.padding(horizontal = Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                if (state is RunState.Confirm) ConfirmCard(state.label, onAllow, onStop) else InputPill(onSend)
+                when {
+                    state is RunState.Confirm -> ConfirmCard(state.label, onAllow, onStop)
+                    working -> {
+                        PausedActions(onContinue, onStop)
+                        InputPill(onSend, hint = R.string.change_hint, autoFocus = false)
+                    }
+                    else -> InputPill(onSend)
+                }
                 Text(
-                    stringResource(if (state is RunState.Confirm) R.string.panel_note_confirm else R.string.panel_note),
+                    stringResource(
+                        when {
+                            state is RunState.Confirm -> R.string.panel_note_confirm
+                            working -> R.string.panel_note_paused
+                            else -> R.string.panel_note
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = muted,
                     modifier = Modifier.padding(horizontal = Spacing.xs),
@@ -377,7 +415,23 @@ private fun ChatBubble(text: String, fromUser: Boolean, error: Boolean = false) 
 }
 
 @Composable
-private fun InputPill(onSend: (String) -> Unit) {
+private fun PausedActions(onContinue: () -> Unit, onStop: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Icon(Icons.Rounded.Stop, contentDescription = null, tint = Status.Stop, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(Spacing.xs))
+            Text(stringResource(R.string.stop), color = Status.Stop)
+        }
+        Button(onClick = onContinue, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(Spacing.xs))
+            Text(stringResource(R.string.resume))
+        }
+    }
+}
+
+@Composable
+private fun InputPill(onSend: (String) -> Unit, @StringRes hint: Int = R.string.prompt_hint, autoFocus: Boolean = true) {
     val haptic = LocalHapticFeedback.current
     var goal by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
@@ -396,7 +450,7 @@ private fun InputPill(onSend: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f).padding(vertical = 16.dp)) {
-            if (goal.isEmpty()) Text(stringResource(R.string.prompt_hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (goal.isEmpty()) Text(stringResource(hint), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             BasicTextField(
                 value = goal,
                 onValueChange = { goal = it },
@@ -412,7 +466,7 @@ private fun InputPill(onSend: (String) -> Unit) {
             Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.go), modifier = Modifier.size(20.dp))
         }
     }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { if (autoFocus) runCatching { focus.requestFocus() } }
 }
 
 @Composable

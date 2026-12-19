@@ -55,11 +55,29 @@ class WispService : AccessibilityService() {
         super.onDestroy()
     }
 
-    suspend fun settle(quietMs: Long = 300, maxMs: Long = 2_500) {
+    /**
+     * Waits for the screen to go quiet. With [previous], also waits (up to [changeMs]) for it to differ from that screen:
+     * events from the old page can go quiet before the next page arrives, and a stale read makes the model repeat its tap.
+     */
+    /** Returns false when [previous] was given and the screen never changed from it. */
+    suspend fun settle(previous: Screen? = null, quietMs: Long = 300, changeMs: Long = 1_000, maxMs: Long = changeMs + 1_500): Boolean {
         val start = SystemClock.uptimeMillis()
         delay(80) // let the action's first events arrive
-        while (SystemClock.uptimeMillis() - start < maxMs && SystemClock.uptimeMillis() - lastEventAt < quietMs) delay(50)
+        while (true) {
+            val now = SystemClock.uptimeMillis()
+            if (now - start >= maxMs) return previous == null || readOnce().elements != previous.elements
+            if (now - lastEventAt >= quietMs) {
+                if (previous == null) return true
+                if (readOnce().elements != previous.elements) return true
+                if (now - start >= changeMs) return false
+                delay(100)
+            } else delay(50)
+        }
     }
+
+    // Some apps (Flutter, custom views) accept the accessibility click but ignore it; a real touch works there.
+    private var touchNext: Pair<Int, Int>? = null
+    fun preferTouchAt(x: Int, y: Int) { touchNext = x to y }
 
     /** A new screen can report its window before its content; poll briefly instead of handing the model a blank screen. */
     suspend fun readScreen(maxWaitMs: Long = 1_500): Screen {
@@ -109,20 +127,26 @@ class WispService : AccessibilityService() {
     }
 
     suspend fun perform(action: Action): String? = when (action) {
-        is Action.Tap -> node(action.id)?.let { tap(it, long = false) } ?: "no element ${action.id}"
-        is Action.LongPress -> node(action.id)?.let { tap(it, long = true) } ?: "no element ${action.id}"
-        is Action.Type -> node(action.id)?.let { type(it, action.text) } ?: "no element ${action.id}"
+        // tap() and type() return null on success, so check for a missing node first instead of using ?: on their result.
+        is Action.Tap -> node(action.id).let { if (it == null) "no element ${action.id}" else tap(it, long = false) }
+        is Action.LongPress -> node(action.id).let { if (it == null) "no element ${action.id}" else tap(it, long = true) }
+        is Action.Type -> node(action.id).let { if (it == null) "no element ${action.id}" else type(it, action.text) }
         is Action.Scroll -> scroll(action.id?.let(::node), action.direction)
         is Action.OpenApp -> openApp(action.name)
         is Action.Back -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed"
         is Action.Home -> if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "home failed"
-        is Action.Wait -> { delay(1_000); null }
+        is Action.Wait -> null // the next settle waits for the screen to change
         is Action.Done -> null
     }
 
     private fun node(id: Int) = nodes[id]
 
     private suspend fun tap(node: AccessibilityNodeInfo, long: Boolean): String? {
+        val r = Rect().also(node::getBoundsInScreen)
+        if (touchNext == r.centerX() to r.centerY()) {
+            touchNext = null
+            return if (gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), if (long) 650 else 60)) null else "tap failed"
+        }
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         var target: AccessibilityNodeInfo? = node
         while (target != null) {
@@ -130,7 +154,6 @@ class WispService : AccessibilityService() {
             if (can && target.performAction(action)) return null
             target = target.parent
         }
-        val r = Rect().also(node::getBoundsInScreen)
         return if (gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), if (long) 650 else 60)) null else "tap failed"
     }
 

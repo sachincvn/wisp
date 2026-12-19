@@ -114,14 +114,12 @@ fun Cursor(pointer: Pointer?) {
                 AnimatedContent(note, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(180)) }, label = "note") { text ->
                     Text(
                         text,
-                        maxLines = if (press) 1 else 3,
-                        overflow = TextOverflow.Ellipsis,
                         color = onAccent,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
-                            .widthIn(max = if (press) 200.dp else 260.dp)
+                            .widthIn(max = 240.dp)
                             .shadow(6.dp, RoundedCornerShape(10.dp))
                             .background(accent, RoundedCornerShape(10.dp))
                             .padding(horizontal = 10.dp, vertical = 5.dp),
