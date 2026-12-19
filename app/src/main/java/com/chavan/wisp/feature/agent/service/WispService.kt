@@ -161,6 +161,9 @@ class WispService : AccessibilityService() {
 
     private fun node(id: Int) = nodes[id]
 
+    /** False when the element from the last read has gone, so a batched action doesn't land on a changed screen. */
+    fun stillThere(id: Int): Boolean = nodes[id]?.refresh() == true
+
     private suspend fun tap(node: AccessibilityNodeInfo, long: Boolean): String? {
         val r = Rect().also(node::getBoundsInScreen)
         if (touchNext == r.centerX() to r.centerY()) {

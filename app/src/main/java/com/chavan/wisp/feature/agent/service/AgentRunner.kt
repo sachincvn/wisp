@@ -19,7 +19,7 @@ import com.chavan.wisp.feature.agent.domain.drift
 import com.chavan.wisp.feature.agent.domain.instantCommand
 import com.chavan.wisp.feature.agent.domain.Screen
 import com.chavan.wisp.feature.agent.domain.ScreenElement
-import com.chavan.wisp.feature.agent.domain.parseAction
+import com.chavan.wisp.feature.agent.domain.parseActions
 import com.chavan.wisp.feature.agent.domain.toMicros
 import com.chavan.wisp.feature.agent.domain.usd
 import com.chavan.wisp.feature.agent.domain.turnMessage
@@ -181,13 +181,14 @@ class AgentRunner(
             store.addUsage(micros, reply.tokens)
             steps++
 
-            val action = try {
-                parseAction(reply.text).also { badReplies = 0 }
+            val actions = try {
+                parseActions(reply.text).also { badReplies = 0 }
             } catch (e: IllegalArgumentException) {
                 if (++badReplies >= 2) return RunState.Failed("the model's replies couldn't be read")
                 history += "Your reply could not be used (${e.message}). Reply with one JSON object only."
                 continue
             }
+            val action = actions.first()
             if (action is Action.Done) {
                 logStep(screen.elements.size, t1 - t0, t2 - t1, 0, reply.tokens, action, screen.app)
                 return RunState.Finished(action.message)
@@ -203,42 +204,71 @@ class AgentRunner(
                 continue
             }
 
-            val label = when (action) {
-                is Action.Tap -> screen.labelOf(action.id)
-                is Action.LongPress -> screen.labelOf(action.id)
-                else -> null
+            Log.i(TAG, "step=$steps elements=${screen.elements.size} read=${t1 - t0}ms model=${t2 - t1}ms tokens=${reply.tokens} task=$taskTokens cost=${usd(taskMicros)} actions=${actions.size}")
+            var done = 0
+            for (next in actions) {
+                val id = next.targetId()
+                if (done > 0) {
+                    // Same screen as the read, so give it a moment to react, then check the element is still there.
+                    service.settle(null, quietMs = 150, changeMs = 0, maxMs = 600)
+                    if (id != null && !service.stillThere(id)) {
+                        history += "Step $steps: stopped before ${next.describe(screen::labelOf)}: the screen changed"
+                        break
+                    }
+                }
+                when (act(next, screen, done, history)) {
+                    Acted.STOP -> return RunState.Stopped
+                    Acted.RELOOK -> break
+                    Acted.FAILED -> break
+                    Acted.OK -> {
+                        previous = screen
+                        lastAction = next
+                        lastTarget = id?.let { t -> screen.elements.firstOrNull { it.id == t } }
+                    }
+                }
+                done++
+                if (done < actions.size && waitIfPaused()) break
             }
-            if (label != null && isRisky(label)) {
-                val answer = CompletableDeferred<Boolean>()
-                _pointer.value = null
-                _state.value = RunState.Confirm(label, answer)
-                if (!answer.await()) return RunState.Stopped
-            }
-
-            val described = action.describe(screen::labelOf)
-            val note = action.why ?: described
-            _state.value = RunState.Working(steps, note)
-            val target = when (action) {
-                is Action.Tap -> action.id
-                is Action.LongPress -> action.id
-                is Action.Type -> action.id
-                is Action.Scroll -> action.id
-                else -> null
-            }?.let { id -> screen.elements.firstOrNull { it.id == id } }
-            _pointer.value = Pointer(target?.centerX, target?.centerY, note, press = target != null)
-            if (target != null) delay(GLIDE_MS.toLong()) // let the arrow arrive so the user sees what is about to be pressed
-            // The user may have changed things while paused: look at the screen again instead of acting on a stale one.
-            if (waitIfPaused()) { _pointer.value = null; continue }
-            val error = service.perform(action)
-            val t3 = SystemClock.uptimeMillis()
-            logStep(screen.elements.size, t1 - t0, t2 - t1, t3 - t2, reply.tokens, action, "${screen.app} | $described${error?.let { " FAILED $it" } ?: ""}")
-            history += "Step $steps: $described" + (action.why?.let { " ($it)" } ?: "") + (error?.let { " → FAILED: $it" } ?: " → done")
-            if (error == null) {
-                previous = screen
-                lastAction = action
-                lastTarget = target
-            }
+            if (done > 1) Log.i(TAG, "batch ran $done of ${actions.size}")
         }
+    }
+
+    private enum class Acted { OK, FAILED, RELOOK, STOP }
+
+    private fun Action.targetId(): Int? = when (this) {
+        is Action.Tap -> id
+        is Action.LongPress -> id
+        is Action.Type -> id
+        is Action.Scroll -> id
+        else -> null
+    }
+
+    /** Runs one action the model chose for [screen]: risky check, pointer glide, perform, history. */
+    private suspend fun act(action: Action, screen: Screen, index: Int, history: MutableList<String>): Acted {
+        val label = when (action) {
+            is Action.Tap -> screen.labelOf(action.id)
+            is Action.LongPress -> screen.labelOf(action.id)
+            else -> null
+        }
+        if (label != null && isRisky(label)) {
+            val answer = CompletableDeferred<Boolean>()
+            _pointer.value = null
+            _state.value = RunState.Confirm(label, answer)
+            if (!answer.await()) return Acted.STOP
+        }
+        val described = action.describe(screen::labelOf)
+        val note = action.why ?: described
+        _state.value = RunState.Working(steps, note)
+        val target = action.targetId()?.let { id -> screen.elements.firstOrNull { it.id == id } }
+        _pointer.value = Pointer(target?.centerX, target?.centerY, note, press = target != null)
+        if (target != null) delay(GLIDE_MS.toLong()) // let the arrow arrive so the user sees what is about to be pressed
+        // The user may have changed things while paused: look at the screen again instead of acting on a stale one.
+        if (waitIfPaused()) { _pointer.value = null; return Acted.RELOOK }
+        val t = SystemClock.uptimeMillis()
+        val error = service.perform(action)
+        logStep(screen.elements.size, 0, 0, SystemClock.uptimeMillis() - t, 0, action, "${screen.app} | ${if (index > 0) "batch ${index + 1}: " else ""}$described${error?.let { " FAILED $it" } ?: ""}")
+        history += "Step $steps: $described" + (action.why?.let { " ($it)" } ?: "") + (error?.let { " → FAILED: $it" } ?: " → done")
+        return if (error == null) Acted.OK else Acted.FAILED
     }
 
     private suspend fun waitIfPaused(): Boolean {

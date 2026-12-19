@@ -41,20 +41,22 @@ user types goal ─▶ runner.start(goal)
     checkBudget(estimate) ── over cap? ─▶ stop with message
     reply = LlmClient.complete(SYSTEM_PROMPT, turnMessage(goal, last 8 steps, elements))
     add reply.usage to task + day totals
-    action = parseAction(reply.text) ── bad JSON? ─▶ one retry note in history, then stop
-    risky tap? ─▶ panel asks Allow / Stop
-    service.perform(action) ─▶ record "step N: <action> → ok/failed"
-    done? ─▶ show the message, stop
+    actions = parseActions(reply.text) ── bad JSON? ─▶ one retry note in history, then stop
+    done? ─▶ show the message, stop · ask? ─▶ wait for the owner's answer
+    for each action (1–3):
+      later ones: wait ≤ 0.6 s, element gone? ─▶ stop the batch, look again
+      risky tap? ─▶ panel asks Allow / Stop
+      service.perform(action) ─▶ record "step N: <action> → ok/failed"
 ```
 Each turn is one stateless user message, so cost per step stays flat.
 
 ## Action protocol (model → app)
-The model replies with exactly one JSON object:
+The model replies with one JSON object: one action, or `{"actions":[…]}` with up to 3 on the current screen (`done`/`ask` alone; `open_app`/`back`/`home`/`wait` only last).
 | JSON | Does |
 |---|---|
 | `{"action":"tap","id":7}` | click element 7 (nearest clickable ancestor, else a tap gesture at its centre) |
 | `{"action":"long_press","id":7}` | long-click element 7 |
-| `{"action":"type","id":3,"text":"hello"}` | set the text of editable element 3 |
+| `{"action":"type","id":3,"text":"hello","submit":true}` | set the text of editable element 3; `submit` then presses the keyboard's search/enter (Android 11+) |
 | `{"action":"scroll","id":5,"direction":"down"}` | scroll element 5 (`id` optional: whole screen) |
 | `{"action":"open_app","name":"WhatsApp"}` | launch an installed app by its label |
 | `{"action":"back"}` / `{"action":"home"}` | global Back / Home |

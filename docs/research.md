@@ -44,6 +44,7 @@ Not needed for v0: MediaProjection (screenshots). Add it later only for screens 
 - **Internet**: normal permission.
 - **Play Store**: AccessibilityService for non-accessibility use needs the `isAccessibilityTool=false` declaration, a prominent in-app disclosure, and policy review. Plan for possible rejection; ship as a sideloaded APK first.
 - No `SYSTEM_ALERT_WINDOW`, no `QUERY_ALL_PACKAGES`, no microphone in v0.
+- **Sideloaded, not Play Store (owner, 20 Dec 2026)**, so we may take what makes Wisp better. Granted: accessibility (read, tap, type, gestures, overlay) and internet. Worth adding: accessibility screenshots (`canTakeScreenshot`, Android 11+, no MediaProjection prompt) for screens with no tree, and a battery-optimisation exemption. Still not needed: `SYSTEM_ALERT_WINDOW` (the accessibility overlay covers it), `QUERY_ALL_PACKAGES` (the launcher `<queries>` finds every openable app).
 
 ## 6. Models and keys
 - The user picks a provider, types the model name and pastes their key in the app. The key is encrypted with an Android Keystore AES key and never leaves the phone except to that provider.
@@ -79,4 +80,5 @@ All caps are editable in the app.
 - **Flutter apps** (e.g. Leadrat) can accept `ACTION_CLICK` and ignore it. A tap that leaves the screen unchanged is told to the model as "(no visible change)" and the next tap at that spot is a real gesture.
 - Dark mode (Settings > Display > Dark theme): 4 steps, ~8.5 s, <$0.001 after the fixes (was 16 steps). The model's own "why" note goes into the step history, or Haiku claims "already on" after switching it on itself.
 - Device tests run without adb taps: debug builds accept `am start -n com.chavan.wisp.debug/com.chavan.wisp.MainActivity --es wisp_goal "…"`, and Wisp itself does the tapping. Don't start one while the owner is using the phone: only one task runs at a time and a second start is ignored.
-
+- **Phase 2 speed (20 Dec):** prompt caching works on Haiku 5.5 (cache_read 921 tokens every step after the first, no new writes); YouTube search fell to 4 steps / 11.7 s with type+submit.
+- **barricade.gg (a real-time Quoridor-style board game in Chrome) failed:** 19 steps, 83 s, ~2,900 tokens a step (the board is dozens of unlabelled cells), ~2.5 s of model time per move, and Haiku said "done" mid-game. Fixes: a prompt rule to keep playing until the game ends, and batched actions (pawn then square in one reply). The real fix is vision (Phase 4): a board is a picture, not a list of buttons. Timed games (1+0 clocks) stay out of reach at ~4 s a move.

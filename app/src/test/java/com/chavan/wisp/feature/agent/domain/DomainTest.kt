@@ -1,6 +1,7 @@
 package com.chavan.wisp.feature.agent.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,6 +42,23 @@ class CacheAndSubmitTest {
         Action.Type(3, "lofi", submit = true),
         parseAction("""{"action":"type","id":3,"text":"lofi","submit":true}"""),
     )
+}
+
+class BatchParseTest {
+    @Test fun parsesUpToThreeActions() = assertEquals(
+        listOf(Action.Tap(4), Action.Tap(9)),
+        parseActions("""{"actions":[{"action":"tap","id":4},{"action":"tap","id":9}]}"""),
+    )
+    @Test fun singleActionStillWorks() = assertEquals(listOf(Action.Back()), parseActions("""{"action":"back"}"""))
+    @Test fun rejectsTooMany() = bad("""{"actions":[{"action":"tap","id":1},{"action":"tap","id":2},{"action":"tap","id":3},{"action":"tap","id":4}]}""")
+    @Test fun rejectsDoneInBatch() = bad("""{"actions":[{"action":"tap","id":1},{"action":"done","message":"ok"}]}""")
+    @Test fun rejectsLeavingScreenBeforeTheEnd() = bad("""{"actions":[{"action":"back"},{"action":"tap","id":2}]}""")
+    @Test fun allowsLeavingScreenLast() = assertEquals(2, parseActions("""{"actions":[{"action":"tap","id":2},{"action":"back"}]}""").size)
+    @Test fun rejectsEmpty() = bad("""{"actions":[]}""")
+
+    private fun bad(reply: String) {
+        try { parseActions(reply); fail("expected a rejection") } catch (_: IllegalArgumentException) {}
+    }
 }
 
 class AskParseTest {

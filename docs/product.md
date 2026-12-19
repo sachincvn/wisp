@@ -4,13 +4,13 @@ Wisp is a small floating helper for Android. You type what you want ("open Whats
 
 ## v0 (now): typed prompt only
 1. **The app**: three tabs. **Home**: status, an ask box, examples, recent tasks. **Activity**: every task with outcome, steps, cost and time. **Settings**: accessibility access, provider, model, key, price, limits, about.
-2. **Floating bubble** over every app while the service is on. Tap it for a small chat panel: your last request, Wisp's answer, and an input pill with a send arrow. While Wisp works the panel steps aside and an arrow cursor glides to each target with a short note saying what it is doing. Tapping the bubble mid-task pauses Wisp and opens the panel: Continue, Stop, or type a new instruction to replace the task.
+2. **Floating bubble** over every app while the service is on. Tap it for a small chat panel: your last request, Wisp's answer, and an input pill with a send arrow. While Wisp works the panel steps aside and an arrow cursor glides to each target with a short note saying what it is doing. Tapping the bubble mid-task pauses Wisp and opens the panel: type a new instruction to replace the task, or use the stop button inside the send button; minimise resumes. Wisp can also ask you a question (with choices) when a form needs something only you know.
 3. **Live run**: read screen → ask the model → do one action → wait for the screen to settle → repeat, until the model says `done`, a cap is hit, or the user taps **Stop**.
 4. **Ask before risky taps** (send, pay, call, delete…): the panel shows "Tap 'Send'?" with **Allow** / **Stop**.
 5. **Spending caps** in dollars per task and per day, worked out from the tokens the provider reports and the model's price, plus reply length and step limits. Settings shows today's spend.
 
 ## Not in v0 (later, in order)
-See `roadmap.md`: speed (instant commands, a fast decider model), a Python brain if needed, vision for apps with no tree, safety polish, release, and voice last.
+See `roadmap.md`: more speed (a fast decider model, streaming), a Python brain if needed, vision for apps with no tree, safety polish, release, and voice last.
 
 ## Providers
 OpenAI, Anthropic, Google Gemini, OpenRouter, and "Custom (OpenAI-compatible)" with its own base URL for local or other servers.

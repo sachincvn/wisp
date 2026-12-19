@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 enum class Direction { UP, DOWN, LEFT, RIGHT }
 
 const val MAX_OPTIONS = 6
+const val MAX_BATCH = 3
 
 sealed interface Action {
     val why: String?
@@ -28,12 +29,32 @@ sealed interface Action {
     data class Ask(val question: String, val options: List<String> = emptyList(), override val why: String? = null) : Action
 }
 
-fun parseAction(reply: String): Action {
+fun parseAction(reply: String): Action = parseActions(reply).single()
+
+/**
+ * One action, or {"actions":[...]} with up to [MAX_BATCH] for steps on the same screen.
+ * done and ask must come alone; open_app, back, home and wait leave the screen, so only last.
+ */
+fun parseActions(reply: String): List<Action> {
     val start = reply.indexOf('{')
     val end = reply.lastIndexOf('}')
     require(start >= 0 && end > start) { "no JSON object in reply" }
     val obj: JsonObject = runCatching { Json.parseToJsonElement(reply.substring(start, end + 1)).jsonObject }
         .getOrElse { throw IllegalArgumentException("reply is not valid JSON") }
+    val list = obj["actions"] as? JsonArray ?: return listOf(actionOf(obj))
+    val actions = list.map { actionOf(it as? JsonObject ?: throw IllegalArgumentException("actions must be objects")) }
+    require(actions.isNotEmpty()) { "actions is empty" }
+    require(actions.size <= MAX_BATCH) { "at most $MAX_BATCH actions at once" }
+    if (actions.size > 1) {
+        require(actions.none { it is Action.Done || it is Action.Ask }) { "done and ask must be sent alone" }
+        require(actions.dropLast(1).none { it.leavesScreen() }) { "open_app, back, home and wait can only be last" }
+    }
+    return actions
+}
+
+private fun Action.leavesScreen() = this is Action.OpenApp || this is Action.Back || this is Action.Home || this is Action.Wait
+
+private fun actionOf(obj: JsonObject): Action {
 
     fun str(key: String) = obj[key]?.jsonPrimitive?.contentOrNull
     fun int(key: String) = obj[key]?.jsonPrimitive?.intOrNull
