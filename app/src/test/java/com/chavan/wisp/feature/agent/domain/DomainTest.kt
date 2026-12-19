@@ -45,12 +45,18 @@ class RiskyTest {
 }
 
 class BudgetTest {
-    private val limits = Limits(maxReplyTokens = 100, taskTokens = 1_000, dayTokens = 5_000, maxSteps = 5)
+    // $1 in / $10 out per 1M: a 1,000-token prompt plus a 100-token reply costs $0.002 = 2,000 micros.
+    private val price = Price(1.0, 10.0)
+    private val limits = Limits(maxReplyTokens = 100, taskMicros = 10_000, dayMicros = 50_000, maxSteps = 5)
 
-    @Test fun allowsWithinCaps() = assertNull(checkBudget(limits, step = 0, taskUsed = 0, dayUsed = 0, nextCallEstimate = 500))
-    @Test fun stopsAtStepLimit() = assertTrue(checkBudget(limits, 5, 0, 0, 10)!!.contains("5 steps"))
-    @Test fun stopsBeforeTaskBudgetOverflows() = assertTrue(checkBudget(limits, 1, 600, 600, 350)!!.contains("task"))
-    @Test fun stopsBeforeDayBudgetOverflows() = assertTrue(checkBudget(limits, 1, 0, 4_900, 50)!!.contains("today"))
+    @Test fun allowsWithinCaps() = assertNull(checkBudget(limits, price, step = 0, taskMicros = 0, dayMicros = 0, nextInputTokens = 1_000))
+    @Test fun stopsAtStepLimit() = assertTrue(checkBudget(limits, price, 5, 0, 0, 10)!!.contains("5 steps"))
+    @Test fun stopsBeforeTaskCapOverflows() = assertTrue(checkBudget(limits, price, 1, 8_500, 8_500, 1_000)!!.contains("$0.010"))
+    @Test fun stopsBeforeDayCapOverflows() = assertTrue(checkBudget(limits, price, 1, 0, 49_000, 1_000)!!.contains("today"))
+    @Test fun refusesUnpricedModel() = assertTrue(checkBudget(limits, null, 0, 0, 0, 10)!!.contains("price"))
+    @Test fun freeLocalModelNeverHitsMoneyCaps() = assertNull(checkBudget(limits, Price(0.0, 0.0), 4, 10_000, 50_000, 100_000))
+    @Test fun costUsesRealInputAndOutputTokens() = assertEquals(2_000L, price.cost(1_000, 100).toMicros())
+    @Test fun knowsAnthropicPrices() = assertEquals(Price(4.0, 20.0), builtInPrice("claude-opus-5-5"))
 }
 
 class ScreenFormatTest {

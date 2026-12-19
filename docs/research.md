@@ -52,12 +52,12 @@ Not needed for v0: MediaProjection (screenshots). Add it later only for screens 
   - **Anthropic** `POST https://api.anthropic.com/v1/messages`, headers `x-api-key`, `anthropic-version: 2026-10-21`. Read only `content[]` blocks with `type == "text"`. Current IDs: `claude-opus-5-5` (default), `claude-sonnet-5-5`, `claude-haiku-5-5` (cheapest, good for a phone loop). Thinking can't be turned off on Opus 5.5, so we send `output_config.effort = "low"` to keep tokens down.
 - The model replies with **one JSON action** per turn (see `docs/architecture.md`). We send one stateless user message per turn (goal + last 8 steps + current screen) instead of a growing chat, so each call costs about the same.
 
-## 7. Token caps (so one task can't use up the key)
+## 7. Spending caps (so one task can't use up the key)
 | Cap | Default | What happens |
 |---|---|---|
 | Max reply tokens | 1,024 | Sent as `max_tokens` on every call |
-| Per-task budget | 30,000 tokens | Checked before each call (estimate) and after (real `usage`); the task stops with a clear message |
-| Daily budget | 300,000 tokens | Same check, stored per calendar day |
+| Per-task spend | $0.25 | Checked before each call (estimate); real cost from the reply's `usage` × the model's price is added after; the task stops with a clear message |
+| Daily spend | $2.00 | Same check, stored per calendar day |
 | Max steps per task | 25 | Stops loops that go nowhere |
 | Screen text sent | 150 elements, 80 chars each | Keeps one turn around 1–3K tokens |
 
@@ -67,3 +67,9 @@ All caps are editable in the app.
 - The phone is a real phone: a wrong tap can send a message or place a call. v0 asks before tapping anything labelled send, pay, buy, call, delete, post, order, confirm or transfer, and the overlay has a Stop button that works at any step.
 - OEM battery killers (Xiaomi, Samsung, Oppo…) can turn the accessibility service off; ReadFirst's `KeepAlive` steps apply here too (later).
 - Some apps hide their tree or use custom drawing; the agent will say it can't see the screen. Screenshots + a vision model are the later fix.
+
+## 9. Do we need a Python backend? Jev? (decided 19 Dec 2026)
+- **Python backend: not now.** The whole loop (read screen, call the model, act) runs on the phone; the user's key goes straight to their provider. A server would add a network hop per step and a place that holds keys. Revisit in Phase 3 only if Phase 2 timings show the phone is the bottleneck. Python is still the right tool for the offline benchmark harness.
+- **Jev (TypeSafe "System One", `typesafe/jev-1.14` via OpenRouter):** Freefall uses it as a fast *decider*: typed yes/no and pick-one questions (`risk`, `step_done`, `needs_replan`, `addressed_to_agent`) that fail closed. Wisp doesn't need it to understand the screen, because the accessibility tree is already text. Planned for Phase 2 as an optional decider lane, next to Haiku 5.5, measured against the main model on the exit-check tasks.
+- **Cost display:** prices for Anthropic models are from the list prices of Nov 2026; the cap uses the provider's real token counts, so what Wisp shows matches the bill except for rounding and provider-side discounts.
+

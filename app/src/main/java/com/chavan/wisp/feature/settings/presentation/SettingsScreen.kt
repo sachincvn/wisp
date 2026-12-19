@@ -1,6 +1,12 @@
-package com.chavan.wisp.feature.setup.presentation
+package com.chavan.wisp.feature.settings.presentation
 
 import android.content.Intent
+import android.net.Uri
+import com.chavan.wisp.BuildConfig
+import com.chavan.wisp.core.designsystem.component.ScreenHeader
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.ui.res.stringArrayResource
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.StringRes
@@ -78,79 +84,81 @@ import com.chavan.wisp.feature.agent.domain.Limits
 import com.chavan.wisp.feature.agent.domain.Provider
 import kotlinx.coroutines.android.awaitFrame
 import java.text.NumberFormat
+import androidx.compose.material.icons.rounded.Payments
+import com.chavan.wisp.feature.agent.domain.Price
+import com.chavan.wisp.feature.agent.domain.builtInPrice
+import com.chavan.wisp.feature.agent.domain.toMicros
+import com.chavan.wisp.feature.agent.domain.toUsd
+import com.chavan.wisp.feature.agent.domain.usd
+import java.math.BigDecimal
 
-private enum class Sheet { PROVIDER, MODEL, KEY, BASE_URL, REPLY, TASK, DAY, STEPS }
+private enum class Sheet { PROVIDER, MODEL, KEY, BASE_URL, PRICE, REPLY, TASK, DAY, STEPS }
 
 @Composable
-fun SetupScreen(vm: SetupViewModel = viewModel()) {
+fun SettingsScreen(openKey: Boolean = false, vm: SettingsViewModel = viewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val serviceOn by vm.serviceOn.collectAsStateWithLifecycle()
-    val used by vm.usedToday.collectAsStateWithLifecycle()
-    var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.recheckService() }
+    val today by vm.today.collectAsStateWithLifecycle()
+    var sheet by rememberSaveable { mutableStateOf(if (openKey) Sheet.KEY else null) }
+    var privacy by rememberSaveable { mutableStateOf(false) }
 
     val s = settings
     LazyColumn(
         Modifier.fillMaxSize().background(LocalGroupedColors.current.screen),
-        contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.xxl),
+        contentPadding = PaddingValues(bottom = Spacing.xxl),
         verticalArrangement = Arrangement.spacedBy(Spacing.section),
     ) {
-        item(key = "header") { Header() }
+        stickyHeader(key = "header") { ScreenHeader(stringResource(R.string.tab_settings), stringResource(R.string.version, BuildConfig.VERSION_NAME)) }
         if (s == null) return@LazyColumn
-        item(key = "status") { StatusCard(serviceOn, s.isReady, onAddKey = { sheet = Sheet.KEY }) }
+        item(key = "access") { AccessSection(serviceOn) }
         item(key = "model") { ModelSection(s) { sheet = it } }
-        item(key = "limits") { LimitsSection(s.limits, used) { sheet = it } }
+        item(key = "limits") { LimitsSection(s.limits, today.spentMicros) { sheet = it } }
+        item(key = "about") { AboutSection(onPrivacy = { privacy = true }) }
     }
 
     if (s != null) sheet?.let { open -> EditSheet(open, s, vm, onClose = { sheet = null }) }
+    if (privacy) PrivacySheet(onClose = { privacy = false })
 }
 
 @Composable
-private fun Header() {
-    Column(Modifier.statusBarsPadding().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.xl)) {
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.displaySmall)
-        Text(stringResource(R.string.setup_subtitle), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun StatusCard(serviceOn: Boolean, ready: Boolean, onAddKey: () -> Unit) {
+private fun AccessSection(serviceOn: Boolean) {
     val context = LocalContext.current
-    val (icon, tint, title, body) = when {
-        !serviceOn -> Quad(Icons.Rounded.AccessibilityNew, StatusColors.Warning, R.string.status_card_off_title, R.string.status_card_off_body)
-        !ready -> Quad(Icons.Rounded.Key, StatusColors.Warning, R.string.status_card_key_title, R.string.status_card_key_body)
-        else -> Quad(Icons.Rounded.CheckCircle, StatusColors.Granted, R.string.status_card_ready_title, R.string.status_card_ready_body)
-    }
-    Column(
-        Modifier
-            .padding(horizontal = Spacing.md)
-            .fillMaxWidth()
-            .background(LocalGroupedColors.current.card, MaterialTheme.shapes.extraLarge)
-            .padding(Spacing.lg),
-        verticalArrangement = Arrangement.spacedBy(Spacing.md),
+    GroupedSection(
+        stringResource(R.string.section_access),
+        footer = if (!serviceOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) stringResource(R.string.access_restricted_hint) else null,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            IconTile(icon, tint, size = 44)
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        when {
-            !serviceOn -> {
-                PrimaryButton(stringResource(R.string.turn_on), onClick = {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                })
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Text(stringResource(R.string.access_restricted_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            !ready -> PrimaryButton(stringResource(R.string.add_key), onClick = onAddKey)
-        }
+        SettingsRow(
+            Icons.Rounded.AccessibilityNew,
+            stringResource(R.string.access_row),
+            stringResource(if (serviceOn) R.string.access_on else R.string.access_off),
+            valueColor = if (serviceOn) StatusColors.Granted else StatusColors.Warning,
+        ) { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
 
-private data class Quad(val icon: ImageVector, val tint: Color, @StringRes val title: Int, @StringRes val body: Int)
+@Composable
+private fun AboutSection(onPrivacy: () -> Unit) {
+    val context = LocalContext.current
+    GroupedSection(stringResource(R.string.section_about)) {
+        SettingsRow(Icons.Rounded.Code, stringResource(R.string.source_code), stringResource(R.string.source_value)) {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.REPO_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        RowDivider()
+        SettingsRow(Icons.Rounded.Shield, stringResource(R.string.privacy), onClick = onPrivacy)
+    }
+}
+
+@Composable
+private fun PrivacySheet(onClose: () -> Unit) {
+    WispSheet(stringResource(R.string.privacy), onDismiss = onClose) {
+        stringArrayResource(R.array.privacy_points).forEach {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Text("•", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
+                Text(it, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
 
 @Composable
 private fun ModelSection(s: AgentSettings, open: (Sheet) -> Unit) {
@@ -165,6 +173,14 @@ private fun ModelSection(s: AgentSettings, open: (Sheet) -> Unit) {
             stringResource(if (s.apiKey.isNotBlank()) R.string.key_saved_value else R.string.add_key),
             valueColor = if (s.apiKey.isNotBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
         ) { open(Sheet.KEY) }
+        RowDivider()
+        val price = s.price
+        SettingsRow(
+            Icons.Rounded.Payments,
+            stringResource(R.string.price_label),
+            price?.let { stringResource(R.string.price_value, money(it.inputPerMillion), money(it.outputPerMillion)) } ?: stringResource(R.string.price_set),
+            valueColor = if (price != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+        ) { open(Sheet.PRICE) }
         if (s.provider == Provider.CUSTOM) {
             RowDivider()
             SettingsRow(Icons.Rounded.Link, stringResource(R.string.base_url_label), s.effectiveBaseUrl.removePrefix("https://").removePrefix("http://")) { open(Sheet.BASE_URL) }
@@ -173,34 +189,34 @@ private fun ModelSection(s: AgentSettings, open: (Sheet) -> Unit) {
 }
 
 @Composable
-private fun LimitsSection(l: Limits, used: Int, open: (Sheet) -> Unit) {
+private fun LimitsSection(l: Limits, spentMicros: Long, open: (Sheet) -> Unit) {
     val nf = remember { NumberFormat.getIntegerInstance() }
     GroupedSection(stringResource(R.string.section_limits), footer = stringResource(R.string.limits_footer)) {
-        UsageRow(used, l.dayTokens, nf)
+        SpendRow(spentMicros, l.dayMicros)
         RowDivider(inset = Spacing.md)
+        SettingsRow(Icons.Rounded.Bolt, stringResource(R.string.limit_task), usd(l.taskMicros)) { open(Sheet.TASK) }
+        RowDivider()
+        SettingsRow(Icons.Rounded.Today, stringResource(R.string.limit_day), usd(l.dayMicros)) { open(Sheet.DAY) }
+        RowDivider()
         SettingsRow(Icons.Rounded.Notes, stringResource(R.string.limit_reply), stringResource(R.string.tokens_value, nf.format(l.maxReplyTokens))) { open(Sheet.REPLY) }
-        RowDivider()
-        SettingsRow(Icons.Rounded.Bolt, stringResource(R.string.limit_task), stringResource(R.string.tokens_value, nf.format(l.taskTokens))) { open(Sheet.TASK) }
-        RowDivider()
-        SettingsRow(Icons.Rounded.Today, stringResource(R.string.limit_day), stringResource(R.string.tokens_value, nf.format(l.dayTokens))) { open(Sheet.DAY) }
         RowDivider()
         SettingsRow(Icons.Rounded.Stairs, stringResource(R.string.limit_steps), nf.format(l.maxSteps)) { open(Sheet.STEPS) }
     }
 }
 
 @Composable
-private fun UsageRow(used: Int, day: Int, nf: NumberFormat) {
+fun SpendRow(spentMicros: Long, dayMicros: Long) {
     Column(Modifier.padding(Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(stringResource(R.string.used_today_title), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.spent_today), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text(
-                stringResource(R.string.used_today, nf.format(used), nf.format(day)),
+                stringResource(R.string.spent_of, usd(spentMicros), usd(dayMicros)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         LinearProgressIndicator(
-            progress = { (used.toFloat() / day.coerceAtLeast(1)).coerceIn(0f, 1f) },
+            progress = { (spentMicros.toFloat() / dayMicros.coerceAtLeast(1)).coerceIn(0f, 1f) },
             trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
             drawStopIndicator = {},
             gapSize = 0.dp,
@@ -209,8 +225,10 @@ private fun UsageRow(used: Int, day: Int, nf: NumberFormat) {
     }
 }
 
+private fun money(v: Double) = "$" + BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+
 @Composable
-private fun EditSheet(sheet: Sheet, s: AgentSettings, vm: SetupViewModel, onClose: () -> Unit) {
+private fun EditSheet(sheet: Sheet, s: AgentSettings, vm: SettingsViewModel, onClose: () -> Unit) {
     when (sheet) {
         Sheet.PROVIDER -> WispSheet(stringResource(R.string.provider_label), onDismiss = onClose) {
             Column(Modifier.background(LocalGroupedColors.current.card, MaterialTheme.shapes.large)) {
@@ -234,10 +252,11 @@ private fun EditSheet(sheet: Sheet, s: AgentSettings, vm: SetupViewModel, onClos
         Sheet.BASE_URL -> TextSheet(R.string.base_url_label, s.baseUrl, placeholder = s.provider.baseUrl, keyboard = KeyboardType.Uri, onClose = onClose) { v ->
             vm.update { it.copy(baseUrl = v) }
         }
-        Sheet.REPLY -> NumberSheet(R.string.limit_reply, s.limits.maxReplyTokens, R.string.limit_reply_note, onClose) { n -> vm.updateLimits { it.copy(maxReplyTokens = n) } }
-        Sheet.TASK -> NumberSheet(R.string.limit_task, s.limits.taskTokens, R.string.limit_task_note, onClose) { n -> vm.updateLimits { it.copy(taskTokens = n) } }
-        Sheet.DAY -> NumberSheet(R.string.limit_day, s.limits.dayTokens, R.string.limit_day_note, onClose) { n -> vm.updateLimits { it.copy(dayTokens = n) } }
-        Sheet.STEPS -> NumberSheet(R.string.limit_steps, s.limits.maxSteps, R.string.limit_steps_note, onClose) { n -> vm.updateLimits { it.copy(maxSteps = n) } }
+        Sheet.PRICE -> PriceSheet(s, onClose) { input, output -> vm.update { it.copy(customPrice = Price(input, output)) } }
+        Sheet.REPLY -> NumberSheet(R.string.limit_reply, s.limits.maxReplyTokens.toString(), R.string.limit_reply_note, onClose) { n -> vm.updateLimits { it.copy(maxReplyTokens = n.toInt()) } }
+        Sheet.TASK -> NumberSheet(R.string.limit_task, plain(s.limits.taskMicros), R.string.limit_task_note, onClose, money = true) { n -> vm.updateLimits { it.copy(taskMicros = n.toMicros()) } }
+        Sheet.DAY -> NumberSheet(R.string.limit_day, plain(s.limits.dayMicros), R.string.limit_day_note, onClose, money = true) { n -> vm.updateLimits { it.copy(dayMicros = n.toMicros()) } }
+        Sheet.STEPS -> NumberSheet(R.string.limit_steps, s.limits.maxSteps.toString(), R.string.limit_steps_note, onClose) { n -> vm.updateLimits { it.copy(maxSteps = n.toInt()) } }
     }
 }
 
@@ -292,28 +311,81 @@ private fun TextSheet(
     LaunchedEffect(Unit) { awaitFrame(); runCatching { focus.requestFocus() } }
 }
 
+private fun plain(micros: Long) = BigDecimal.valueOf(micros.toUsd()).stripTrailingZeros().toPlainString()
+
+private fun cleanNumber(v: String, decimal: Boolean): String {
+    val kept = v.filter { it.isDigit() || (decimal && it == '.') }
+    val dot = kept.indexOf('.')
+    val oneDot = if (dot < 0) kept else kept.substring(0, dot + 1) + kept.substring(dot + 1).replace(".", "")
+    return oneDot.take(9)
+}
+
 @Composable
-private fun NumberSheet(@StringRes title: Int, initial: Int, @StringRes note: Int, onClose: () -> Unit, onSave: (Int) -> Unit) {
-    var value by rememberSaveable { mutableStateOf(initial.toString()) }
+private fun NumberSheet(
+    @StringRes title: Int,
+    initial: String,
+    @StringRes note: Int,
+    onClose: () -> Unit,
+    money: Boolean = false,
+    onSave: (Double) -> Unit,
+) {
+    var value by rememberSaveable { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     WispSheet(
         stringResource(title),
         onDismiss = onClose,
         actionText = stringResource(R.string.save),
-        actionEnabled = value.toIntOrNull() != null,
-        onAction = { value.toIntOrNull()?.let(onSave); onClose() },
+        actionEnabled = value.toDoubleOrNull() != null,
+        onAction = { value.toDoubleOrNull()?.let(onSave); onClose() },
     ) {
-        PillField(value, { v -> value = v.filter(Char::isDigit).take(9) }, "", false, KeyboardType.Number, Modifier.focusRequester(focus))
+        PillField(
+            value, { v -> value = cleanNumber(v, money) }, "", false,
+            if (money) KeyboardType.Decimal else KeyboardType.Number, Modifier.focusRequester(focus),
+            prefix = if (money) "$" else null,
+        )
         Text(stringResource(note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     LaunchedEffect(Unit) { awaitFrame(); runCatching { focus.requestFocus() } }
 }
 
 @Composable
-private fun PillField(value: String, onChange: (String) -> Unit, placeholder: String, secret: Boolean, keyboard: KeyboardType, modifier: Modifier) {
+private fun PriceSheet(s: AgentSettings, onClose: () -> Unit, onSave: (Double, Double) -> Unit) {
+    val current = s.price
+    var input by rememberSaveable { mutableStateOf(current?.inputPerMillion?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()) }
+    var output by rememberSaveable { mutableStateOf(current?.outputPerMillion?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }.orEmpty()) }
+    WispSheet(
+        stringResource(R.string.price_title, s.effectiveModel),
+        onDismiss = onClose,
+        actionText = stringResource(R.string.save),
+        actionEnabled = input.toDoubleOrNull() != null && output.toDoubleOrNull() != null,
+        onAction = { onSave(input.toDouble(), output.toDouble()); onClose() },
+    ) {
+        Text(stringResource(R.string.price_input), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PillField(input, { input = cleanNumber(it, true) }, "", false, KeyboardType.Decimal, Modifier, prefix = "$")
+        Text(stringResource(R.string.price_output), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        PillField(output, { output = cleanNumber(it, true) }, "", false, KeyboardType.Decimal, Modifier, prefix = "$")
+        Text(
+            stringResource(if (builtInPrice(s.effectiveModel) != null) R.string.price_note_builtin else R.string.price_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun PillField(
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String,
+    secret: Boolean,
+    keyboard: KeyboardType,
+    modifier: Modifier,
+    prefix: String? = null,
+) {
     TextField(
         value = value,
         onValueChange = onChange,
+        prefix = prefix?.let { { Text(it) } },
         placeholder = { if (placeholder.isNotEmpty()) Text(placeholder) },
         singleLine = true,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,

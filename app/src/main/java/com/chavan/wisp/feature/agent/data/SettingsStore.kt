@@ -3,10 +3,12 @@ package com.chavan.wisp.feature.agent.data
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.chavan.wisp.feature.agent.domain.AgentSettings
 import com.chavan.wisp.feature.agent.domain.Limits
+import com.chavan.wisp.feature.agent.domain.Price
 import com.chavan.wisp.feature.agent.domain.Provider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +20,8 @@ import java.time.LocalDate
 
 private val Context.dataStore by preferencesDataStore("wisp")
 
+data class Usage(val spentMicros: Long = 0, val tokens: Int = 0)
+
 class SettingsStore(context: Context) {
     private val store = context.applicationContext.dataStore
 
@@ -27,31 +31,36 @@ class SettingsStore(context: Context) {
         val baseUrl = stringPreferencesKey("base_url")
         val apiKey = stringPreferencesKey("api_key_enc")
         val maxReply = intPreferencesKey("max_reply")
-        val task = intPreferencesKey("task_tokens")
-        val day = intPreferencesKey("day_tokens")
+        val task = longPreferencesKey("task_micros")
+        val day = longPreferencesKey("day_micros")
         val steps = intPreferencesKey("max_steps")
         val usedDate = stringPreferencesKey("used_date")
+        val spentMicros = longPreferencesKey("spent_micros")
         val usedTokens = intPreferencesKey("used_tokens")
+        fun price(model: String) = stringPreferencesKey("price_$model")
     }
 
     val settings: Flow<AgentSettings> = store.data.map { p ->
         val defaults = Limits()
+        val provider = Provider.entries.firstOrNull { it.name == p[Keys.provider] } ?: Provider.ANTHROPIC
+        val model = p[Keys.model].orEmpty()
         AgentSettings(
-            provider = Provider.entries.firstOrNull { it.name == p[Keys.provider] } ?: Provider.ANTHROPIC,
-            model = p[Keys.model].orEmpty(),
+            provider = provider,
+            model = model,
             baseUrl = p[Keys.baseUrl].orEmpty(),
             apiKey = p[Keys.apiKey]?.let(KeyVault::decrypt).orEmpty(),
+            customPrice = p[Keys.price(model.ifBlank { provider.defaultModel })]?.let(::parsePrice),
             limits = Limits(
                 maxReplyTokens = p[Keys.maxReply] ?: defaults.maxReplyTokens,
-                taskTokens = p[Keys.task] ?: defaults.taskTokens,
-                dayTokens = p[Keys.day] ?: defaults.dayTokens,
+                taskMicros = p[Keys.task] ?: defaults.taskMicros,
+                dayMicros = p[Keys.day] ?: defaults.dayMicros,
                 maxSteps = p[Keys.steps] ?: defaults.maxSteps,
             ),
         )
     }.flowOn(Dispatchers.Default)
 
-    val usedToday: Flow<Int> = store.data.map { p ->
-        if (p[Keys.usedDate] == LocalDate.now().toString()) p[Keys.usedTokens] ?: 0 else 0
+    val today: Flow<Usage> = store.data.map { p ->
+        if (p[Keys.usedDate] == LocalDate.now().toString()) Usage(p[Keys.spentMicros] ?: 0, p[Keys.usedTokens] ?: 0) else Usage()
     }
 
     /** A blank [newKey] keeps the stored key. */
@@ -62,23 +71,28 @@ class SettingsStore(context: Context) {
             p[Keys.model] = settings.model.trim()
             p[Keys.baseUrl] = settings.baseUrl.trim()
             encrypted?.let { p[Keys.apiKey] = it }
+            settings.customPrice?.let { p[Keys.price(settings.effectiveModel)] = "${it.inputPerMillion},${it.outputPerMillion}" }
             p[Keys.maxReply] = settings.limits.maxReplyTokens
-            p[Keys.task] = settings.limits.taskTokens
-            p[Keys.day] = settings.limits.dayTokens
+            p[Keys.task] = settings.limits.taskMicros
+            p[Keys.day] = settings.limits.dayMicros
             p[Keys.steps] = settings.limits.maxSteps
         }
     }
 
     suspend fun current(): AgentSettings = settings.first()
 
-    suspend fun currentUsage(): Int = usedToday.first()
+    suspend fun currentUsage(): Usage = today.first()
 
-    suspend fun addUsage(tokens: Int) {
-        val today = LocalDate.now().toString()
+    suspend fun addUsage(micros: Long, tokens: Int) {
+        val day = LocalDate.now().toString()
         store.edit { p ->
-            val before = if (p[Keys.usedDate] == today) p[Keys.usedTokens] ?: 0 else 0
-            p[Keys.usedDate] = today
-            p[Keys.usedTokens] = before + tokens
+            val fresh = p[Keys.usedDate] != day
+            p[Keys.usedDate] = day
+            p[Keys.spentMicros] = (if (fresh) 0 else p[Keys.spentMicros] ?: 0) + micros
+            p[Keys.usedTokens] = (if (fresh) 0 else p[Keys.usedTokens] ?: 0) + tokens
         }
     }
+
+    private fun parsePrice(raw: String): Price? = raw.split(',').mapNotNull { it.toDoubleOrNull() }
+        .takeIf { it.size == 2 }?.let { Price(it[0], it[1]) }
 }

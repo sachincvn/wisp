@@ -12,7 +12,7 @@ The goal is a phone agent as fast and dependable as Freefall on the Mac or OpenA
 - Project created; domain logic (action protocol, screen format, prompt, token caps) and data layer (encrypted key, settings, multi-provider client) written with unit tests.
 
 ## Phase 1: It works (typed prompt, on the phone) 🔨 built 19 Dec, testing
-Build: Setup screen, accessibility service (read screen + act), floating bubble and panel, agent loop with caps, Stop, and "ask before risky taps".
+Build: Home / Activity / Settings tabs, dollar spending caps from real usage, arrow cursor, accessibility service (read screen + act), floating bubble and panel, agent loop with caps, Stop, and "ask before risky taps".
 **Exit check:** on the physical phone, 7 of these 10 tasks succeed on the first try with one model: open Settings and turn on dark mode · open YouTube and search "lofi" · open Chrome and go to wikipedia.org · set a 5-minute timer · turn Wi-Fi off and on · open Play Store and search "Wisp" · open Calculator and compute 12×34 · open Contacts and search a name · open Gmail and search "invoice" · open Maps and search "coffee". Log the time per step and tokens per task.
 
 ## Phase 2: Fast

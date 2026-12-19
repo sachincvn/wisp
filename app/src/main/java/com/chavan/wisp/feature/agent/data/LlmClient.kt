@@ -10,6 +10,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -21,7 +22,10 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class LlmReply(val text: String, val tokens: Int)
+/** [reportedCostUsd] is the provider's own charge when it returns one (OpenRouter). */
+data class LlmReply(val text: String, val inputTokens: Int, val outputTokens: Int, val reportedCostUsd: Double? = null) {
+    val tokens: Int get() = inputTokens + outputTokens
+}
 
 class LlmException(message: String) : IOException(message)
 
@@ -57,7 +61,8 @@ object LlmClient {
             .filter { it["type"]?.jsonPrimitive?.contentOrNull == "text" }
             .joinToString("") { it["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
         val usage = res["usage"]?.jsonObject
-        return LlmReply(text, usage.int("input_tokens") + usage.int("output_tokens"))
+        val input = usage.int("input_tokens") + usage.int("cache_creation_input_tokens") + usage.int("cache_read_input_tokens")
+        return LlmReply(text, input, usage.int("output_tokens"))
     }
 
     private fun openAiCompatible(s: AgentSettings, system: String, user: String): LlmReply {
@@ -69,12 +74,14 @@ object LlmClient {
                 addJsonObject { put("role", "system"); put("content", system) }
                 addJsonObject { put("role", "user"); put("content", user) }
             }
+            if (s.provider == Provider.OPENROUTER) putJsonObject("usage") { put("include", true) }
         }
         val res = post("${s.effectiveBaseUrl}/chat/completions", mapOf("Authorization" to "Bearer ${s.apiKey}"), body)
         val text = res["choices"]?.jsonArray?.firstOrNull()?.jsonObject
             ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
         val usage = res["usage"]?.jsonObject
-        return LlmReply(text, usage.int("total_tokens").takeIf { it > 0 } ?: (usage.int("prompt_tokens") + usage.int("completion_tokens")))
+        val cost = usage?.get("cost")?.jsonPrimitive?.doubleOrNull
+        return LlmReply(text, usage.int("prompt_tokens"), usage.int("completion_tokens"), cost)
     }
 
     private fun post(url: String, headers: Map<String, String>, body: JsonObject): JsonObject {

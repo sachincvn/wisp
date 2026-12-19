@@ -3,11 +3,11 @@
 Wisp is a small floating helper for Android. You type what you want ("open WhatsApp and search for Mom", "turn on dark mode"), and Wisp reads the screen and taps, types and scrolls for you, live, in any app. It is a phone version of Freefall (see `research.md`).
 
 ## v0 (now): typed prompt only
-1. **Setup screen** (the app itself): turn on the Wisp accessibility service, pick a provider, type the model, paste the API key, set the token caps. One primary action: **Save**.
-2. **Floating bubble** over every app while the service is on. Tap it to open a small panel: a text field, **Go**, and a status line showing the current step ("Tapping 'Search'…"). Drag the bubble anywhere.
+1. **The app**: three tabs. **Home**: status, an ask box, examples, recent tasks. **Activity**: every task with outcome, steps, cost and time. **Settings**: accessibility access, provider, model, key, price, limits, about.
+2. **Floating bubble** over every app while the service is on. Tap it for a small chat panel: your last request, Wisp's answer, and an input pill with a send arrow. While Wisp works the panel steps aside, an arrow cursor glides to each target with a tag saying what it is doing, and the bubble becomes Stop.
 3. **Live run**: read screen → ask the model → do one action → wait for the screen to settle → repeat, until the model says `done`, a cap is hit, or the user taps **Stop**.
 4. **Ask before risky taps** (send, pay, call, delete…): the panel shows "Tap 'Send'?" with **Allow** / **Stop**.
-5. **Token caps** per reply, per task and per day, plus a step limit. The setup screen shows today's usage.
+5. **Spending caps** in dollars per task and per day, worked out from the tokens the provider reports and the model's price, plus reply length and step limits. Settings shows today's spend.
 
 ## Not in v0 (later, in order)
 See `roadmap.md`: speed (instant commands, a fast decider model), a Python brain if needed, vision for apps with no tree, safety polish, release, and voice last.

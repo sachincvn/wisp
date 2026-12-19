@@ -12,8 +12,8 @@ enum class Provider(val label: String, val baseUrl: String, val models: List<Str
 
 data class Limits(
     val maxReplyTokens: Int = 1_024,
-    val taskTokens: Int = 30_000,
-    val dayTokens: Int = 300_000,
+    val taskMicros: Long = 250_000,
+    val dayMicros: Long = 2_000_000,
     val maxSteps: Int = 25,
 )
 
@@ -22,8 +22,10 @@ data class AgentSettings(
     val model: String = "",
     val baseUrl: String = "",
     val apiKey: String = "",
+    val customPrice: Price? = null,
     val limits: Limits = Limits(),
 ) {
+    val price: Price? get() = customPrice ?: builtInPrice(effectiveModel)
     val effectiveModel: String get() = model.ifBlank { provider.defaultModel }
     val effectiveBaseUrl: String get() = baseUrl.ifBlank { provider.baseUrl }.trimEnd('/')
     val isReady: Boolean get() = apiKey.isNotBlank() && effectiveModel.isNotBlank()

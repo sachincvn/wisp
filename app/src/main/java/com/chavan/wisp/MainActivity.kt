@@ -5,12 +5,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.chavan.wisp.core.designsystem.theme.WispTheme
-import com.chavan.wisp.feature.setup.presentation.SetupScreen
+import com.chavan.wisp.navigation.WispNavHost
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { WispTheme { SetupScreen() } }
+        setContent { WispTheme { WispNavHost() } }
     }
 }

@@ -11,6 +11,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.chavan.wisp.feature.agent.data.SettingsStore
+import com.chavan.wisp.feature.agent.data.TaskLog
 import com.chavan.wisp.feature.agent.domain.Action
 import com.chavan.wisp.feature.agent.domain.Direction
 import com.chavan.wisp.feature.agent.domain.ElementKind
@@ -21,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -33,9 +35,10 @@ class WispService : AccessibilityService() {
     private var nodes: Map<Int, AccessibilityNodeInfo> = emptyMap()
 
     override fun onServiceConnected() {
-        val agent = AgentRunner(this, SettingsStore(this), scope)
+        val agent = AgentRunner(this, SettingsStore(this), TaskLog(this), scope)
         runner = agent
         overlay = Overlay(this, agent).also { it.show() }
+        connected.value = agent
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -45,6 +48,7 @@ class WispService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        connected.value = null
         runner?.stop()
         overlay?.hide()
         scope.cancel()
@@ -195,5 +199,10 @@ class WispService : AccessibilityService() {
             if (parts.size == 2) break
         }
         return parts.joinToString(" · ")
+    }
+
+    companion object {
+        /** The live runner while the service is on, so the app's own screens can start and watch tasks. */
+        val connected = MutableStateFlow<AgentRunner?>(null)
     }
 }

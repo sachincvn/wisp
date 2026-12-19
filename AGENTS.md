@@ -27,7 +27,7 @@ Read first: `docs/product.md` (what v0 is), `docs/research.md` (why it works thi
 ## Rules
 - Smallest change that fully solves the task. No speculative abstractions or unused dependencies. No Hilt/Room until something needs them.
 - Domain (`feature/*/domain`) is plain Kotlin: no Android imports.
-- Token caps (per reply, per task, per day, steps) are enforced in `Budget.kt` before and after every model call. Never bypass them.
+- Spending caps ($ per task, $ per day, plus reply length and steps) are enforced in `Budget.kt` before every model call, and real cost is charged after it from the provider's reported `usage` × the model's price (`Pricing.kt`). Never bypass them.
 - Risky taps (send, pay, call, delete…) always ask the user first (`isRisky` in `Action.kt`).
 - No `SYSTEM_ALERT_WINDOW` or `QUERY_ALL_PACKAGES`: the overlay is a `TYPE_ACCESSIBILITY_OVERLAY`, apps are found with a `<queries>` launcher intent.
 - Shortcuts get a comment: `// shortcut: <limit>, <when to upgrade>`.

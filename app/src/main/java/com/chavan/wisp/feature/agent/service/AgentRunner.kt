@@ -4,6 +4,9 @@ import android.os.SystemClock
 import android.util.Log
 import com.chavan.wisp.feature.agent.data.LlmClient
 import com.chavan.wisp.feature.agent.data.SettingsStore
+import com.chavan.wisp.feature.agent.data.TaskLog
+import com.chavan.wisp.feature.agent.domain.Outcome
+import com.chavan.wisp.feature.agent.domain.TaskRecord
 import com.chavan.wisp.feature.agent.domain.Action
 import com.chavan.wisp.feature.agent.domain.SYSTEM_PROMPT
 import com.chavan.wisp.feature.agent.domain.checkBudget
@@ -11,14 +14,19 @@ import com.chavan.wisp.feature.agent.domain.describe
 import com.chavan.wisp.feature.agent.domain.estimateTokens
 import com.chavan.wisp.feature.agent.domain.isRisky
 import com.chavan.wisp.feature.agent.domain.parseAction
+import com.chavan.wisp.feature.agent.domain.toMicros
+import com.chavan.wisp.feature.agent.domain.usd
 import com.chavan.wisp.feature.agent.domain.turnMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface RunState {
     data object Idle : RunState
@@ -33,22 +41,37 @@ sealed interface RunState {
 class AgentRunner(
     private val service: WispService,
     private val store: SettingsStore,
+    private val log: TaskLog,
     private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow<RunState>(RunState.Idle)
+    private val _pointer = MutableStateFlow<Pointer?>(null)
+    val pointer: StateFlow<Pointer?> = _pointer
     val state: StateFlow<RunState> = _state
     private var job: Job? = null
+    private var steps = 0
+    private var taskTokens = 0
+    private var taskMicros = 0L
 
     fun start(goal: String) {
         if (goal.isBlank() || job?.isActive == true) return
         job = scope.launch {
-            _state.value = try {
-                run(goal.trim())
+            steps = 0
+            taskTokens = 0
+            taskMicros = 0
+            val startedAt = System.currentTimeMillis()
+            var end: RunState = RunState.Stopped
+            try {
+                end = run(goal.trim())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "task failed", e)
-                RunState.Failed(e.message ?: e.javaClass.simpleName)
+                end = RunState.Failed(e.message ?: e.javaClass.simpleName)
+            } finally {
+                _pointer.value = null
+                _state.value = end
+                withContext(NonCancellable) { record(goal.trim(), end, startedAt) }
             }
         }
     }
@@ -65,25 +88,25 @@ class AgentRunner(
         val settings = store.current()
         if (!settings.isReady) return RunState.NotSetUp
         val history = mutableListOf<String>()
-        var taskUsed = 0
         var badReplies = 0
-        var step = 0
         while (true) {
-            _state.value = RunState.Working(step + 1, null)
+            _state.value = RunState.Working(steps + 1, null)
             val t0 = SystemClock.uptimeMillis()
             service.settle()
             val screen = service.readScreen()
             val message = turnMessage(goal, history, screen)
             val t1 = SystemClock.uptimeMillis()
 
-            checkBudget(settings.limits, step, taskUsed, store.currentUsage(), estimateTokens(SYSTEM_PROMPT, message))
+            checkBudget(settings.limits, settings.price, steps, taskMicros, store.currentUsage().spentMicros, estimateTokens(SYSTEM_PROMPT, message))
                 ?.let { return RunState.Failed(it) }
 
             val reply = LlmClient.complete(settings, SYSTEM_PROMPT, message)
             val t2 = SystemClock.uptimeMillis()
-            taskUsed += reply.tokens
-            store.addUsage(reply.tokens)
-            step++
+            val micros = (reply.reportedCostUsd ?: settings.price?.cost(reply.inputTokens, reply.outputTokens) ?: 0.0).toMicros()
+            taskTokens += reply.tokens
+            taskMicros += micros
+            store.addUsage(micros, reply.tokens)
+            steps++
 
             val action = try {
                 parseAction(reply.text).also { badReplies = 0 }
@@ -93,7 +116,7 @@ class AgentRunner(
                 continue
             }
             if (action is Action.Done) {
-                log(step, screen.elements.size, t1 - t0, t2 - t1, 0, reply.tokens, taskUsed, action)
+                logStep(screen.elements.size, t1 - t0, t2 - t1, 0, reply.tokens, action)
                 return RunState.Finished(action.message)
             }
 
@@ -104,21 +127,42 @@ class AgentRunner(
             }
             if (label != null && isRisky(label)) {
                 val answer = CompletableDeferred<Boolean>()
+                _pointer.value = null
                 _state.value = RunState.Confirm(label, answer)
                 if (!answer.await()) return RunState.Stopped
             }
 
             val described = action.describe(screen::labelOf)
-            _state.value = RunState.Working(step, action.why ?: described)
+            val note = action.why ?: described
+            _state.value = RunState.Working(steps, note)
+            val target = when (action) {
+                is Action.Tap -> action.id
+                is Action.LongPress -> action.id
+                is Action.Type -> action.id
+                is Action.Scroll -> action.id
+                else -> null
+            }?.let { id -> screen.elements.firstOrNull { it.id == id } }
+            _pointer.value = Pointer(target?.centerX, target?.centerY, note, press = target != null)
+            if (target != null) delay(GLIDE_MS.toLong()) // let the arrow arrive so the user sees what is about to be pressed
             val error = service.perform(action)
             val t3 = SystemClock.uptimeMillis()
-            log(step, screen.elements.size, t1 - t0, t2 - t1, t3 - t2, reply.tokens, taskUsed, action)
-            history += "Step $step: $described" + (error?.let { " → FAILED: $it" } ?: " → done")
+            logStep(screen.elements.size, t1 - t0, t2 - t1, t3 - t2, reply.tokens, action)
+            history += "Step $steps: $described" + (error?.let { " → FAILED: $it" } ?: " → done")
         }
     }
 
-    private fun log(step: Int, elements: Int, readMs: Long, modelMs: Long, actMs: Long, tokens: Int, taskTokens: Int, action: Action) =
-        Log.i(TAG, "step=$step elements=$elements read=${readMs}ms model=${modelMs}ms act=${actMs}ms tokens=$tokens task=$taskTokens action=${action.javaClass.simpleName}")
+    private fun logStep(elements: Int, readMs: Long, modelMs: Long, actMs: Long, tokens: Int, action: Action) =
+        Log.i(TAG, "step=$steps elements=$elements read=${readMs}ms model=${modelMs}ms act=${actMs}ms tokens=$tokens task=$taskTokens cost=${usd(taskMicros)} action=${action.javaClass.simpleName}")
+
+    private suspend fun record(goal: String, end: RunState, startedAt: Long) {
+        val (outcome, message) = when (end) {
+            is RunState.Finished -> Outcome.DONE to end.message
+            is RunState.Failed -> Outcome.FAILED to end.reason
+            RunState.Stopped -> Outcome.STOPPED to ""
+            else -> return
+        }
+        log.add(TaskRecord(startedAt, goal, outcome, message, steps, taskTokens, taskMicros, System.currentTimeMillis() - startedAt))
+    }
 
     private companion object { const val TAG = "WispAgent" }
 }

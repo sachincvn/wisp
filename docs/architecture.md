@@ -4,25 +4,32 @@ Single `:app` module, Kotlin + Jetpack Compose, the same toolchain as ReadFirst 
 
 ## Folder structure (`app/src/main/java/com/chavan/wisp/`)
 ```
-MainActivity.kt                 hosts the Setup screen
+MainActivity.kt                 hosts WispNavHost
+navigation/WispNavHost.kt       type-safe routes (Home, Activity, Settings) + M3 bottom NavigationBar
 core/designsystem/theme/        Theme, Color (one brand palette + Wallpaper), Type, Spacing: copied from ReadFirst
-core/designsystem/component/    GroupedSection, SectionHeader, PrimaryButton (ReadFirst's look, trimmed)
+core/designsystem/component/    GroupedSection, SettingsRow, IconTile, WispSheet, ScreenHeader, EmptyState, PrimaryButton
 feature/agent/
   domain/                       pure Kotlin, unit-tested
     AgentSettings.kt            Provider (OpenAI, Anthropic, Gemini, OpenRouter, Custom), caps, defaults
     Action.kt                   Action sealed class + parseAction(JSON) + isRisky(label)
     Screen.kt                   ScreenElement + formatScreen() (what the model sees)
     Prompt.kt                   SYSTEM_PROMPT + turnMessage(goal, history, screen)
-    Budget.kt                   checkBudget(): per-task, per-day, step caps
+    Pricing.kt                  Price per 1M in/out tokens, built-in Anthropic prices, micro-dollar helpers
+    Budget.kt                   checkBudget(): $ per task, $ per day, step caps
+    TaskRecord.kt               one finished task (goal, outcome, steps, tokens, cost, time)
   data/
     KeyVault.kt                 AES-GCM with an Android Keystore key; the API key is stored encrypted
-    SettingsStore.kt            DataStore: provider, model, base URL, caps, encrypted key, today's token count
+    SettingsStore.kt            DataStore: provider, model, base URL, caps, per-model price, encrypted key, today's spend
+    TaskLog.kt                  DataStore: the last 100 TaskRecords
     LlmClient.kt                one HTTP call per turn (HttpURLConnection): OpenAI-compatible or Anthropic
   service/                      
     WispService.kt              the AccessibilityService: reads the screen, performs actions, owns the overlay
     AgentRunner.kt              the loop: screen → model → action → settle → repeat; caps and Stop
-    Overlay.kt                  floating bubble + panel (Compose in a TYPE_ACCESSIBILITY_OVERLAY window)
-feature/setup/presentation/     SetupScreen + SetupViewModel
+    Overlay.kt                  launcher bubble + chat-style panel (TYPE_ACCESSIBILITY_OVERLAY), plus a full-screen untouchable cursor window
+    Cursor.kt                   arrow that glides to the target, presses it (dip + ring) and shows a tag with the step
+feature/home/presentation/      HomeScreen (ask box, live status, examples, recent), StatusCard, HomeViewModel
+feature/activity/presentation/  ActivityScreen (task history, detail sheet, clear), TaskRows
+feature/settings/presentation/  SettingsScreen (Access, Model, Limits, About; rows open sheets) + SettingsViewModel
 ```
 
 ## The loop (AgentRunner)
@@ -70,3 +77,12 @@ Kinds: button, edit, scroll, check (with on/off), text. Only visible nodes with 
 |---|---|---|
 | JVM unit | `app/src/test` | `./gradlew :app:testDebugUnitTest` |
 Domain files (Action, Screen, Prompt, Budget) are pure Kotlin and covered there. The service and overlay are checked by hand on the physical device (see AGENTS.md).
+
+## Spending caps (real cost, per model)
+- Every reply's `usage` gives input and output tokens (Anthropic: `input_tokens` + cache tokens, `output_tokens`; OpenAI-compatible: `prompt_tokens`, `completion_tokens`). Cost = input × in-price + output × out-price per 1M. OpenRouter is asked for `usage.include` and its reported `usage.cost` is used as-is.
+- Prices: built in for Anthropic models (`Pricing.kt`), entered in Settings for any other model (stored per model id). A model with no price can't run, so a cap is never silently skipped. Use 0 for a local model.
+- Before each call: estimated prompt tokens × in-price + max reply × out-price must fit in both the task and the day cap. Spend is stored in micro-dollars per calendar day.
+
+## Cursor (what the user sees while it works)
+Ported from the Flutter copilot's `CopilotCursor` (github.com/sachincvn/flutter_mobile_agent, `lib/src/ui/cursor.dart`). Before a tap, long press, type or scroll on an element, AgentRunner sets `pointer` to the element's centre with the step's note and waits `GLIDE_MS` (280 ms) so the arrow arrives before the press. While the agent works the panel hides and the bubble becomes a Stop button.
+
