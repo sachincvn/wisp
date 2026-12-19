@@ -80,9 +80,10 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import android.view.KeyEvent
 import androidx.annotation.StringRes
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.ui.graphics.Color
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -197,7 +198,6 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
                         if (paused || state is RunState.Working) { open.value = false; runner.replace(goal) } else runner.start(goal)
                     },
                     onAllow = { (state as? RunState.Confirm)?.answer?.complete(true) },
-                    onContinue = { open.value = false; runner.resume() },
                     onStop = runner::stop,
                     onMinimise = { open.value = false; runner.resume() },
                     onClose = {
@@ -294,7 +294,6 @@ private fun PanelHost(
     asked: String?,
     onSend: (String) -> Unit,
     onAllow: () -> Unit,
-    onContinue: () -> Unit,
     onStop: () -> Unit,
     onMinimise: () -> Unit,
     onClose: () -> Unit,
@@ -305,7 +304,7 @@ private fun PanelHost(
         visibleState = shown,
         enter = fadeIn(tween(200)) + androidx.compose.animation.slideInVertically(tween(260)) { it / 3 },
     ) {
-        Panel(state, paused, asked, onSend, onAllow, onContinue, onStop, onMinimise, onClose, moveBy)
+        Panel(state, paused, asked, onSend, onAllow, onStop, onMinimise, onClose, moveBy)
     }
 }
 
@@ -316,7 +315,6 @@ private fun Panel(
     asked: String?,
     onSend: (String) -> Unit,
     onAllow: () -> Unit,
-    onContinue: () -> Unit,
     onStop: () -> Unit,
     onMinimise: () -> Unit,
     onClose: () -> Unit,
@@ -369,13 +367,10 @@ private fun Panel(
             Column(Modifier.padding(horizontal = Spacing.md), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 when {
                     state is RunState.Confirm -> ConfirmCard(state.label, onAllow, onStop)
-                    working -> {
-                        PausedActions(onContinue, onStop)
-                        InputPill(onSend, hint = R.string.change_hint, autoFocus = false)
-                    }
+                    working -> InputPill(onSend, hint = R.string.change_hint, autoFocus = false, onStop = onStop)
                     state is RunState.Ask -> {
                         if (state.options.isNotEmpty()) OptionChips(state.options) { onSend(it) }
-                        InputPill(onSend, hint = R.string.answer_hint, autoFocus = state.options.isEmpty())
+                        InputPill(onSend, hint = R.string.answer_hint, autoFocus = state.options.isEmpty(), onStop = onStop)
                     }
                     else -> InputPill(onSend)
                 }
@@ -450,23 +445,12 @@ private fun OptionChips(options: List<String>, onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun PausedActions(onContinue: () -> Unit, onStop: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-            Icon(Icons.Rounded.Stop, contentDescription = null, tint = Status.Stop, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(Spacing.xs))
-            Text(stringResource(R.string.stop), color = Status.Stop)
-        }
-        Button(onClick = onContinue, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(Spacing.xs))
-            Text(stringResource(R.string.resume))
-        }
-    }
-}
-
-@Composable
-private fun InputPill(onSend: (String) -> Unit, @StringRes hint: Int = R.string.prompt_hint, autoFocus: Boolean = true) {
+private fun InputPill(
+    onSend: (String) -> Unit,
+    @StringRes hint: Int = R.string.prompt_hint,
+    autoFocus: Boolean = true,
+    onStop: (() -> Unit)? = null,
+) {
     val haptic = LocalHapticFeedback.current
     var goal by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
@@ -497,8 +481,19 @@ private fun InputPill(onSend: (String) -> Unit, @StringRes hint: Int = R.string.
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         }
-        FilledIconButton(onClick = ::send, enabled = goal.isNotBlank(), modifier = Modifier.size(40.dp)) {
-            Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.go), modifier = Modifier.size(20.dp))
+        // While a task is under way the empty field's button is Stop; typing turns it back into send.
+        if (onStop != null && goal.isBlank()) {
+            FilledIconButton(
+                onClick = { haptic.performHapticFeedback(HapticFeedbackType.Reject); onStop() },
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Status.Stop, contentColor = Color.White),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(Icons.Rounded.Stop, contentDescription = stringResource(R.string.stop), modifier = Modifier.size(20.dp))
+            }
+        } else {
+            FilledIconButton(onClick = ::send, enabled = goal.isNotBlank(), modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.go), modifier = Modifier.size(20.dp))
+            }
         }
     }
     LaunchedEffect(Unit) { if (autoFocus) runCatching { focus.requestFocus() } }
