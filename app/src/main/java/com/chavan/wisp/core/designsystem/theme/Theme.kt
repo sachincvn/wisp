@@ -1,7 +1,6 @@
 package com.chavan.wisp.core.designsystem.theme
 
 import android.app.Activity
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -38,14 +37,15 @@ private val Shapes = Shapes(
 )
 
 private fun scheme(dark: Boolean) = run {
-    val accent = if (dark) Color(0xFFA894FF) else Color(0xFF6C4DFF)
-    val screen = if (dark) Color(0xFF0B0D0E) else Color(0xFFF2F4F5)
-    val card = if (dark) Color(0xFF1A1D1F) else Color.White
-    val label = if (dark) Color.White else Color(0xFF111114)
-    val secondary = if (dark) Color(0xFF98989F) else Color(0xFF6C6C72)
-    val separator = if (dark) Color(0xFF38383A) else Color(0xFFD8D8DC)
-    val container = accent.copy(alpha = if (dark) 0.24f else 0.14f).compositeOver(card)
-    val onAccent = if (dark) Color.Black else Color.White
+    // Monochrome: white is the accent on near-black; colour is kept for meaning only (StatusColors).
+    val accent = if (dark) Color(0xFFF5F5F7) else Color(0xFF111113)
+    val screen = if (dark) Color(0xFF0A0A0B) else Color(0xFFF4F4F5)
+    val card = if (dark) Color(0xFF17171A) else Color.White
+    val label = if (dark) Color(0xFFF5F5F7) else Color(0xFF111113)
+    val secondary = if (dark) Color(0xFF8E8E93) else Color(0xFF6C6C72)
+    val separator = if (dark) Color(0xFF2A2A2E) else Color(0xFFDCDCE0)
+    val container = accent.copy(alpha = if (dark) 0.12f else 0.08f).compositeOver(card)
+    val onAccent = if (dark) Color(0xFF0A0A0B) else Color.White
     (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = accent, onPrimary = onAccent,
         primaryContainer = container, onPrimaryContainer = accent,
@@ -61,7 +61,8 @@ private fun scheme(dark: Boolean) = run {
 
 @Composable
 fun WispTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+    // Dark only: the monochrome look is designed for it.
+    val dark = true
     val (colors, grouped) = scheme(dark)
     val view = LocalView.current
     if (!view.isInEditMode) {

@@ -5,8 +5,9 @@
 This file lists only what is different in Wisp.
 
 ## Brand
-- Accent **Ultraviolet** `#6C4DFF` light / `#A894FF` dark on cool neutrals (`#F2F4F5` / `#0B0D0E`). Rose stays ReadFirst's.
-- Wallpaper (Material You) is used on Android 12+ when the user picks it later; v0 ships Ultraviolet only.
+- **Dark, monochrome**: near-black screens (`#0A0A0B`, cards `#17171A`), white (`#F5F5F7`) is the accent, greys for secondary. Colour only carries meaning: green done, orange warning, red stop. The app is always dark.
+- **Font: Inter** (variable, `res/font/inter.ttf`, OFL), weights 400/500/600/700.
+- Wallpaper (Material You) is used on Android 12+ when the user picks it later; v0 ships the monochrome palette only.
 
 ## Screens in v0
 ### Setup (the only app screen)
