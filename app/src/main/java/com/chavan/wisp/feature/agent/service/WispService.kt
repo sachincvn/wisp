@@ -17,6 +17,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.chavan.wisp.feature.agent.data.SettingsStore
 import com.chavan.wisp.feature.agent.data.TaskLog
+import com.chavan.wisp.feature.agent.domain.matchesApproval
+import com.chavan.wisp.feature.agent.domain.sameContent
+import com.chavan.wisp.feature.agent.domain.sameNavigationPage
+import com.chavan.wisp.feature.agent.domain.quietDeadline
+import com.chavan.wisp.feature.agent.domain.matchesTarget
 import com.chavan.wisp.feature.agent.domain.Action
 import com.chavan.wisp.feature.agent.domain.Direction
 import com.chavan.wisp.feature.agent.domain.ElementKind
@@ -40,7 +45,28 @@ class WispService : AccessibilityService() {
     private var overlay: Overlay? = null
     private var runner: AgentRunner? = null
 
-    @Volatile private var lastEventAt = 0L
+    var revision = 0L
+        private set
+    private var readWindow: Int? = null
+
+    /** Ignore Wisp's overlay, but never dispatch to a different application window. */
+    fun sameWindow(): Boolean {
+        val active = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }
+        val root = active?.root ?: rootInActiveWindow ?: return false
+        return root.windowId == readWindow && root.packageName?.toString() == currentApp && currentApp != OWN_APP
+    }
+
+    fun stillCurrent(screen: Screen, atRead: Long, textOnly: Boolean = false, navigation: Boolean = false): Boolean {
+        if (revision == atRead) return true
+        val fresh = readOnce()
+        if (fresh == screen || textOnly && fresh.sameContent(screen)) return true
+        if (navigation && fresh.sameNavigationPage(screen)) return true
+        Log.i("WispAgent", "changed tree elements=${screen.elements.size}->${fresh.elements.size} " +
+            "labelsEqual=${screen.elements.map { it.label }.toSet() == fresh.elements.map { it.label }.toSet()}")
+        return false
+    }
+
+    @Volatile private var quietUntil = 0L
     private var nodes: Map<Int, AccessibilityNodeInfo> = emptyMap()
 
     override fun onServiceConnected() {
@@ -51,7 +77,14 @@ class WispService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.packageName != packageName) lastEventAt = SystemClock.uptimeMillis()
+        if (event == null || event.packageName == packageName) return
+        revision++
+        quietUntil = quietDeadline(
+            quietUntil, SystemClock.uptimeMillis(),
+            windowChanged = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            scrolling = event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED,
+        )
     }
 
     override fun onInterrupt() = Unit
@@ -64,23 +97,14 @@ class WispService : AccessibilityService() {
         super.onDestroy()
     }
 
-    /**
-     * Waits for the screen to go quiet. With [previous], also waits (up to [changeMs]) for it to differ from that screen:
-     * events from the old page can go quiet before the next page arrives, and a stale read makes the model repeat its tap.
-     */
-    /** Returns false when [previous] was given and the screen never changed from it. */
-    suspend fun settle(previous: Screen? = null, quietMs: Long = 300, changeMs: Long = 1_000, maxMs: Long = changeMs + 1_500): Boolean {
+    // Between batch actions keep the original node ids and screenshot scale.
+    suspend fun settleBatch() {
         val start = SystemClock.uptimeMillis()
-        delay(80) // let the action's first events arrive
+        delay(80)
         while (true) {
-            val now = SystemClock.uptimeMillis()
-            if (now - start >= maxMs) return previous == null || readOnce().elements != previous.elements
-            if (now - lastEventAt >= quietMs) {
-                if (previous == null) return true
-                if (readOnce().elements != previous.elements) return true
-                if (now - start >= changeMs) return false
-                delay(100)
-            } else delay(50)
+            val remaining = minOf(quietUntil, start + 600) - SystemClock.uptimeMillis()
+            if (remaining <= 0) return
+            delay(remaining)
         }
     }
 
@@ -148,20 +172,69 @@ class WispService : AccessibilityService() {
         }
     }
 
-    /** A new screen can report its window before its content; poll briefly instead of handing the model a blank screen. */
-    suspend fun readScreen(maxWaitMs: Long = 1_500): Screen {
+    /** Return the same snapshot that passed settling, including its matching node map. */
+    suspend fun readScreen(previous: Screen?, changeMs: Long): Screen {
         shotScale = 1f
         val start = SystemClock.uptimeMillis()
+        val timeout = if (previous == null || changeMs == 0L) 2_500L else changeMs + 1_500
+        if (changeMs > 0) delay(80)
         while (true) {
+            val now = SystemClock.uptimeMillis()
+            val remaining = minOf(quietUntil, start + timeout) - now
+            if (remaining > 0) {
+                delay(remaining)
+                continue
+            }
             val screen = readOnce()
-            if (screen.app == OWN_APP || screen.elements.isNotEmpty() || SystemClock.uptimeMillis() - start >= maxWaitMs) return screen
+            if (screen.app != OWN_APP && screen.elements.isEmpty()) {
+                // A window can appear before its content. Don't count a temporary blank as a change.
+                val deadline = SystemClock.uptimeMillis() + 1_500
+                var retry: Screen
+                do {
+                    delay(100)
+                    retry = readOnce()
+                } while (retry.app != OWN_APP && retry.elements.isEmpty() && SystemClock.uptimeMillis() < deadline)
+                return retry
+            }
+            if (screen != previous || now - start >= changeMs) return screen
             delay(100)
+        }
+    }
+
+    private fun element(node: AccessibilityNodeInfo, id: Int, rect: Rect): ScreenElement? {
+        if (!node.isVisibleToUser) return null
+        val label = ownLabel(node)
+        val kind = when {
+            node.isEditable -> ElementKind.EDIT
+            node.isCheckable -> ElementKind.CHECK
+            node.isClickable || node.isLongClickable -> ElementKind.BUTTON
+            node.isScrollable -> ElementKind.SCROLL
+            label.isNotBlank() -> ElementKind.TEXT
+            else -> return null
+        }
+        node.getBoundsInScreen(rect)
+        return ScreenElement(id, kind, label.ifBlank { childText(node) }, rect.centerX(), rect.centerY(),
+            checked = if (node.isCheckable) node.isChecked else null, focused = node.isFocused)
+    }
+
+    /** Observe a batch without rebinding its ids to unrelated nodes after a layout change. */
+    fun batchSnapshot(): Screen {
+        val original = nodes
+        val window = readWindow
+        val app = currentApp
+        return try { readOnce() } finally {
+            nodes = original
+            readWindow = window
+            currentApp = app
         }
     }
 
     private fun readOnce(): Screen {
         // Wisp never reads or taps its own app; say so instead of showing the model an empty screen.
         if (rootInActiveWindow?.packageName == packageName && windows.none { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive && it.root?.packageName != packageName }) {
+            nodes = emptyMap()
+            readWindow = null
+            currentApp = OWN_APP
             return Screen(OWN_APP, emptyList())
         }
         val roots = windows
@@ -174,29 +247,15 @@ class WispService : AccessibilityService() {
         val rect = Rect()
         fun visit(node: AccessibilityNodeInfo) {
             if (!node.isVisibleToUser) return
-            val kind = when {
-                node.isEditable -> ElementKind.EDIT
-                node.isCheckable -> ElementKind.CHECK
-                node.isClickable || node.isLongClickable -> ElementKind.BUTTON
-                node.isScrollable -> ElementKind.SCROLL
-                ownLabel(node).isNotBlank() -> ElementKind.TEXT
-                else -> null
-            }
-            if (kind != null) {
-                node.getBoundsInScreen(rect)
-                val id = elements.size + 1
-                val label = ownLabel(node).ifBlank { if (kind == ElementKind.TEXT) "" else childText(node) }
-                elements += ScreenElement(
-                    id, kind, label, rect.centerX(), rect.centerY(),
-                    checked = if (node.isCheckable) node.isChecked else null,
-                    focused = node.isFocused,
-                )
-                found[id] = node
+            element(node, elements.size + 1, rect)?.let {
+                elements += it
+                found[it.id] = node
             }
             for (i in 0 until node.childCount) node.getChild(i)?.let(::visit)
         }
         roots.forEach(::visit)
         nodes = found
+        readWindow = roots.firstOrNull()?.windowId
         currentApp = roots.firstOrNull()?.packageName?.toString().orEmpty()
         return Screen(roots.firstOrNull()?.packageName?.toString() ?: UNKNOWN_APP, elements)
     }
@@ -211,15 +270,33 @@ class WispService : AccessibilityService() {
         is Action.OpenApp -> openApp(action.name)
         is Action.Back -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed"
         is Action.Home -> if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "home failed"
-        is Action.Wait, is Action.Look -> null // the next settle waits for the screen to change
+        is Action.Wait, is Action.Look -> null
         is Action.Drag -> drag(action.points.map { (x, y) -> toScreen(x, y) })
         is Action.Done, is Action.Ask -> null
     }
 
     private fun node(id: Int) = nodes[id]
 
-    /** False when the element from the last read has gone, so a batched action doesn't land on a changed screen. */
-    fun stillThere(id: Int): Boolean = nodes[id]?.refresh() == true
+    /** Reacquire invalidated node handles only after focus returns to the original window. */
+    suspend fun restoreApprovedTarget(snapshot: Screen, target: ScreenElement?): Boolean {
+        val window = readWindow ?: return false
+        val deadline = SystemClock.uptimeMillis() + 650
+        do {
+            if (sameWindow()) {
+                val fresh = readOnce()
+                if (readWindow != window || fresh.app != snapshot.app) return false
+                if (snapshot.matchesApproval(fresh, target)) return true
+            }
+            delay(60)
+        } while (SystemClock.uptimeMillis() < deadline)
+        return false
+    }
+
+    fun targetStillMatches(expected: ScreenElement): Boolean {
+        val node = nodes[expected.id] ?: return false
+        if (!node.refresh()) return false
+        return expected.matchesTarget(element(node, expected.id, Rect()) ?: return false)
+    }
 
     private suspend fun tap(node: AccessibilityNodeInfo, long: Boolean): String? {
         val r = Rect().also(node::getBoundsInScreen)

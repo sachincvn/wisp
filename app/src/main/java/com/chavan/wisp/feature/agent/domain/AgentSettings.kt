@@ -24,9 +24,13 @@ data class AgentSettings(
     val apiKey: String = "",
     val customPrice: Price? = null,
     val limits: Limits = Limits(),
+    val jevEnabled: Boolean = false,
+    val jevKey: String = "",
 ) {
+    val useJev: Boolean get() = jevEnabled && jevKey.isNotBlank()
     val price: Price? get() = customPrice ?: builtInPrice(effectiveModel)
     val effectiveModel: String get() = model.ifBlank { provider.defaultModel }
-    val effectiveBaseUrl: String get() = baseUrl.ifBlank { provider.baseUrl }.trimEnd('/')
+    val effectiveBaseUrl: String get() = if (provider == Provider.CUSTOM) baseUrl.ifBlank { provider.baseUrl }.trimEnd('/') else provider.baseUrl
+    val credentialScope: String get() = if (provider == Provider.CUSTOM) "CUSTOM:$effectiveBaseUrl" else provider.name
     val isReady: Boolean get() = apiKey.isNotBlank() && effectiveModel.isNotBlank()
 }

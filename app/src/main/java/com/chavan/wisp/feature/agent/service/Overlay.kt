@@ -144,7 +144,7 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
             }
             // Mid-task the panel only shows while paused, so the agent never taps underneath it.
             val panelUp = isOpen && (!working || paused)
-            LaunchedEffect(panelUp) { setPanel(panelUp) }
+            LaunchedEffect(panelUp, state is RunState.Confirm) { setPanel(panelUp, state is RunState.Confirm) }
             if (!panelUp) {
                 Box(Modifier.padding(12.dp)) {
                     Launcher(working, moveBy = ::moveBubble) {
@@ -170,7 +170,15 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
         bubbleView?.visibility = if (hidden || panelView != null) View.INVISIBLE else View.VISIBLE
     }
 
-    private fun setPanel(visible: Boolean) {
+    private fun setPanel(visible: Boolean, confirming: Boolean = false) {
+        // Confirmation has no input. Keep the other app's keyboard, focus and send button in place.
+        if (visible) {
+            panelParams.flags = if (confirming) panelParams.flags or NOT_FOCUSABLE
+                else panelParams.flags and NOT_FOCUSABLE.inv()
+            panelParams.softInputMode = if (confirming) WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+                else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+            panelView?.let { windowManager.updateViewLayout(it, panelParams) }
+        }
         // An empty wrap-content window can keep its last frame, so hide the bubble window outright.
         bubbleView?.visibility = if (visible) View.INVISIBLE else View.VISIBLE
         if (visible == (panelView != null)) return
@@ -203,14 +211,21 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
                         asked.value = goal
                         if (paused || state is RunState.Working) { open.value = false; runner.replace(goal) } else runner.start(goal)
                     },
-                    onAllow = { (state as? RunState.Confirm)?.answer?.complete(true) },
+                    onAllow = {
+                        val pending = state as? RunState.Confirm
+                        if (pending != null && pending === runner.state.value) {
+                            open.value = false
+                            setPanel(false)
+                            pending.answer.complete(true)
+                        }
+                    },
                     onStop = runner::stop,
                     onMinimise = { open.value = false; runner.resume() },
                     onClose = {
                         open.value = false
                         asked.value = null
                         when {
-                            state is RunState.Ask -> runner.stop()
+                            state is RunState.Ask || state is RunState.Confirm -> runner.stop()
                             paused -> runner.resume()
                             else -> runner.reset()
                         }

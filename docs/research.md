@@ -71,7 +71,7 @@ All caps are editable in the app.
 
 ## 9. Do we need a Python backend? Jev? (decided 19 Dec 2026)
 - **Python backend: not now.** The whole loop (read screen, call the model, act) runs on the phone; the user's key goes straight to their provider. A server would add a network hop per step and a place that holds keys. Revisit in Phase 3 only if Phase 2 timings show the phone is the bottleneck. Python is still the right tool for the offline benchmark harness.
-- **Jev (TypeSafe "System One", `typesafe/jev-1.14` via OpenRouter):** Freefall uses it as a fast *decider*: typed yes/no and pick-one questions (`risk`, `step_done`, `needs_replan`, `addressed_to_agent`) that fail closed. Wisp doesn't need it to understand the screen, because the accessibility tree is already text. Planned for Phase 2 as an optional decider lane, next to Haiku 5.5, measured against the main model on the exit-check tasks.
+- **Jev (original research, superseded by direct TypeSafe Jev 1.16 in architecture.md):** Freefall uses it as a fast *decider*: typed yes/no and pick-one questions (`risk`, `step_done`, `needs_replan`, `addressed_to_agent`) that fail closed. Wisp doesn't need it to understand the screen, because the accessibility tree is already text. Planned for Phase 2 as an optional decider lane, next to Haiku 5.5, measured against the main model on the exit-check tasks.
 - **Cost display:** prices for Anthropic models are from the list prices of Nov 2026; the cap uses the provider's real token counts, so what Wisp shows matches the bill except for rounding and provider-side discounts.
 
 ## 10. Device-test findings (20 Dec 2026, Moto g52, Haiku 5.5)

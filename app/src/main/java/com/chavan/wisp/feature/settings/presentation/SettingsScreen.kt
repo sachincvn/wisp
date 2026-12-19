@@ -92,7 +92,7 @@ import com.chavan.wisp.feature.agent.domain.toUsd
 import com.chavan.wisp.feature.agent.domain.usd
 import java.math.BigDecimal
 
-private enum class Sheet { PROVIDER, MODEL, KEY, BASE_URL, PRICE, REPLY, TASK, DAY, STEPS }
+private enum class Sheet { JEV_KEY, JEV, PROVIDER, MODEL, KEY, BASE_URL, PRICE, REPLY, TASK, DAY, STEPS }
 
 @Composable
 fun SettingsScreen(openKey: Boolean = false, vm: SettingsViewModel = viewModel()) {
@@ -181,6 +181,12 @@ private fun ModelSection(s: AgentSettings, open: (Sheet) -> Unit) {
             price?.let { stringResource(R.string.price_value, money(it.inputPerMillion), money(it.outputPerMillion)) } ?: stringResource(R.string.price_set),
             valueColor = if (price != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
         ) { open(Sheet.PRICE) }
+        RowDivider()
+        SettingsRow(Icons.Rounded.Bolt, stringResource(R.string.jev_label),
+            stringResource(if (s.useJev) R.string.jev_on else R.string.jev_off)) { open(if (s.jevKey.isBlank()) Sheet.JEV_KEY else Sheet.JEV) }
+        RowDivider()
+        SettingsRow(Icons.Rounded.Key, stringResource(R.string.jev_key),
+            stringResource(if (s.jevKey.isBlank()) R.string.add_key else R.string.key_saved_value)) { open(Sheet.JEV_KEY) }
         if (s.provider == Provider.CUSTOM) {
             RowDivider()
             SettingsRow(Icons.Rounded.Link, stringResource(R.string.base_url_label), s.effectiveBaseUrl.removePrefix("https://").removePrefix("http://")) { open(Sheet.BASE_URL) }
@@ -230,12 +236,29 @@ private fun money(v: Double) = "$" + BigDecimal.valueOf(v).stripTrailingZeros().
 @Composable
 private fun EditSheet(sheet: Sheet, s: AgentSettings, vm: SettingsViewModel, onClose: () -> Unit) {
     when (sheet) {
+        Sheet.JEV_KEY -> TextSheet(
+            R.string.jev_key, "", placeholder = stringResource(R.string.key_placeholder, "TypeSafe"),
+            secret = true, note = stringResource(R.string.jev_note), onClose = onClose,
+        ) { vm.setJevKey(it) }
+        Sheet.JEV -> WispSheet(stringResource(R.string.jev_label), onDismiss = onClose) {
+            Column {
+                Text(stringResource(R.string.jev_note), style = MaterialTheme.typography.bodyMedium)
+                ChoiceRow(stringResource(R.string.jev_off), !s.jevEnabled) {
+                    vm.update { it.copy(jevEnabled = false) }
+                    onClose()
+                }
+                ChoiceRow(stringResource(R.string.jev_on), s.jevEnabled) {
+                    if (s.jevKey.isNotBlank()) vm.update { it.copy(jevEnabled = true) }
+                    onClose()
+                }
+            }
+        }
         Sheet.PROVIDER -> WispSheet(stringResource(R.string.provider_label), onDismiss = onClose) {
             Column(Modifier.background(LocalGroupedColors.current.card, MaterialTheme.shapes.large)) {
                 Provider.entries.forEachIndexed { i, p ->
                     if (i > 0) RowDivider()
                     ChoiceRow(p.label, selected = p == s.provider) {
-                        if (p != s.provider) vm.update { it.copy(provider = p, model = "", baseUrl = "") }
+                        if (p != s.provider) vm.update { it.copy(provider = p, model = "", baseUrl = "", customPrice = null) }
                         onClose()
                     }
                 }
@@ -244,7 +267,7 @@ private fun EditSheet(sheet: Sheet, s: AgentSettings, vm: SettingsViewModel, onC
         Sheet.MODEL -> TextSheet(
             R.string.model_label, s.model, placeholder = s.provider.defaultModel, suggestions = s.provider.models,
             onClose = onClose,
-        ) { v -> vm.update { it.copy(model = v) } }
+        ) { v -> vm.update { it.copy(model = v, customPrice = null) } }
         Sheet.KEY -> TextSheet(
             R.string.key_label, "", placeholder = stringResource(R.string.key_placeholder, s.provider.label), secret = true,
             note = stringResource(R.string.key_note), onClose = onClose,
@@ -288,7 +311,7 @@ private fun TextSheet(
     keyboard: KeyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
     onSave: (String) -> Unit,
 ) {
-    var value by rememberSaveable { mutableStateOf(initial) }
+    var value by remember { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     WispSheet(
         stringResource(title),
@@ -329,7 +352,7 @@ private fun NumberSheet(
     money: Boolean = false,
     onSave: (Double) -> Unit,
 ) {
-    var value by rememberSaveable { mutableStateOf(initial) }
+    var value by remember { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     WispSheet(
         stringResource(title),

@@ -27,6 +27,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { store.save(change(current), newKey) }
     }
 
+    fun setJevKey(key: String) {
+        if (key.isNotBlank()) viewModelScope.launch { store.setJevKey(key) }
+    }
+
     fun updateLimits(change: (Limits) -> Limits) = update { it.copy(limits = sane(change(it.limits))) }
 
     private fun sane(l: Limits) = l.copy(

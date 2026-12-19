@@ -14,7 +14,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { WispTheme { WispNavHost() } }
+        setContent { WispTheme { WispNavHost(BuildConfig.DEBUG && intent.getBooleanExtra("wisp_settings", false)) } }
         if (savedInstanceState == null) runTestGoal(intent)
     }
 
@@ -27,8 +27,13 @@ class MainActivity : ComponentActivity() {
     private fun runTestGoal(intent: Intent) {
         if (!BuildConfig.DEBUG) return
         val runner = WispService.connected.value
+        if (intent.getBooleanExtra("wisp_stop", false)) {
+            runner?.stop()
+            moveTaskToBack(true)
+            return
+        }
         intent.getStringExtra("wisp_answer")?.let { (runner?.state?.value as? RunState.Ask)?.answer?.complete(it) }
-        intent.getStringExtra("wisp_goal")?.let { runner?.start(it) }
+        intent.getStringExtra("wisp_goal")?.let { runner?.start(it, plannerVerification = intent.getBooleanExtra("wisp_planner_verify", false)) }
         if (!intent.hasExtra("wisp_goal") && !intent.hasExtra("wisp_answer")) return
         // Always step aside, even if a task was already running and this one was refused.
         moveTaskToBack(true)

@@ -64,7 +64,7 @@ private fun NavHostController.navigateToTab(route: Any) = navigate(route) {
 }
 
 @Composable
-fun WispNavHost() {
+fun WispNavHost(openSettings: Boolean = false) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val haptic = LocalHapticFeedback.current
@@ -98,7 +98,7 @@ fun WispNavHost() {
     ) { padding ->
         NavHost(
             nav,
-            startDestination = HomeRoute,
+            startDestination = if (openSettings) SettingsRoute() else HomeRoute,
             enterTransition = { fadeIn(tween(220)) },
             exitTransition = { fadeOut(tween(220)) },
             modifier = Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding()),

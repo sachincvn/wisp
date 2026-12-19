@@ -36,7 +36,7 @@ feature/settings/presentation/  SettingsScreen (Access, Model, Limits, About; ro
 ```
 user types goal ─▶ runner.start(goal)
   repeat (≤ maxSteps):
-    wait until the screen is quiet (300 ms without accessibility events, 2.5 s max)
+    wait for adaptive quiet (120–220 ms) and a changed screen within the time limits below
     elements = service.readScreen()            // numbered, own overlay excluded
     checkBudget(estimate) ── over cap? ─▶ stop with message
     reply = LlmClient.complete(SYSTEM_PROMPT, turnMessage(goal, last 8 steps, elements))
@@ -44,10 +44,16 @@ user types goal ─▶ runner.start(goal)
     actions = parseActions(reply.text) ── bad JSON? ─▶ one retry note in history, then stop
     done? ─▶ show the message, stop · ask? ─▶ wait for the owner's answer
     for each action (1–3):
-      later ones: wait ≤ 0.6 s, element gone? ─▶ stop the batch, look again
+      later ones: wait ≤ 0.6 s for quiet
       risky tap? ─▶ panel asks Allow / Stop
+      after the cursor glide, refresh any target by id and re-read if it changed
       service.perform(action) ─▶ record "step N: <action> → ok/failed"
 ```
+For full reads, each external accessibility event sets a quiet deadline of 120 ms for content, 180 ms for scroll or 220 ms for window changes. Later events can extend this deadline but never shorten it. Between batched actions Wisp allows 80 ms for events to arrive and follows the same quiet deadlines for up to 600 ms.
+
+The service uses the same tree and node map for settling and planning. After an action it allows 1 s for a change (3 s for `wait`), with up to 1.5 s extra for noisy screens. Initial reads and `look` only wait for quiet (up to 2.5 s). Blank windows get up to 1.5 s more for content. The app package counts as part of screen identity.
+Before acting on an element id, Wisp refreshes the node and checks visibility, kind, label, centre and checked state. Focus alone can change between tapping and typing. A mismatch skips the action and remaining batch, then replans. Coordinate gestures have no node id and don't get this refresh.
+
 Each turn is one stateless user message, so cost per step stays flat.
 
 ## Action protocol (model → app)
@@ -72,7 +78,7 @@ App: com.whatsapp
 [3] text "Chats"
 [4] scroll list (540,1200)
 ```
-Kinds: button, edit, scroll, check (with on/off), text. Only visible nodes with text, a description, or an action are listed; at most 150, labels cut at 80 chars.
+Kinds: button, edit, scroll, check (with on/off), text. Only visible nodes with text, a description, or an action are listed; at most 300, labels cut at 80 chars.
 
 ## Tests
 | Kind | Location | Run |
@@ -86,7 +92,7 @@ Domain files (Action, Screen, Prompt, Budget) are pure Kotlin and covered there.
 - Before each call: estimated prompt tokens × in-price + max reply × out-price must fit in both the task and the day cap. Spend is stored in micro-dollars per calendar day.
 
 ## Cursor (what the user sees while it works)
-Ported from the Flutter copilot's `CopilotCursor` (github.com/sachincvn/flutter_mobile_agent, `lib/src/ui/cursor.dart`). Before a tap, long press, type or scroll on an element, AgentRunner sets `pointer` to the element's centre with the step's note and waits `GLIDE_MS` (280 ms) so the arrow arrives before the press. While the agent works the panel hides and the bubble becomes a Stop button.
+Ported from the Flutter copilot's `CopilotCursor` (github.com/sachincvn/flutter_mobile_agent, `lib/src/ui/cursor.dart`). Before a tap, long press, type or scroll on an element, AgentRunner sets `pointer` to the element's centre with the step's note and waits `GLIDE_MS` (280 ms) so the arrow arrives before the press. While the agent works the panel hides and the bubble opens a paused panel with Stop and replace controls.
 
 ## Questions and forms
 - **Wisp finishes without questions by default** (owner, 20 Dec 2026). The model decides moves, options and settings itself; it asks only when it can't go on without the owner: a value only they know (names, phone numbers, emails, addresses, amounts, dates) or a choice that spends money or can't be undone, or when the goal itself says to check in. Risky taps still need Allow (`isRisky`).
@@ -105,3 +111,29 @@ Ported from the Flutter copilot's `CopilotCursor` (github.com/sachincvn/flutter_
 - Once an app needed a picture, every later step of the task in that app gets one, and its taps become real touch gestures (`touchApps`): web games and canvases often ignore accessibility clicks (they only focus the cell).
 - With a picture, the element list's positions are in picture pixels, so the list and the image agree. New actions: `{"action":"tap","x":X,"y":Y}` (`TapAt`) and `{"action":"drag","points":[[x,y],…]}` (2–50 points; draws strokes, moves pieces, swipes sliders). Both map back to screen pixels in `WispService.toScreen`. A tap by position still gets the risky check against the labelled element under it (`Screen.nearest`).
 - Thinking is off on models that allow it (`thinkingOff` in `LlmClient`): on Haiku 5.5 it was 200–1,000 output tokens a step and cut replies off at the reply limit.
+
+## Optional direct Jev decisions
+
+Keep the planner (for example Claude on Anthropic) selected. In Settings → Model, saving a Jev TypeSafe key enables direct [System One requests](https://docs.typesafe.ai/introduction/quickstart) to `https://api.typesafe.ai/v1/systemone` with `jev-1.16.0`. Decision model → Planner only disables them. Each planner provider and custom URL has its own encrypted key. On first save the previous planner key stays with its old endpoint. The Jev key has a separate encrypted slot, never falls back to a planner credential and is never routed via OpenRouter. Redirects are disabled.
+
+Jev receives task text, app id, action context and up to 24 labels, never a screenshot. The following thresholds are experimental.
+- A submitted simple search or a single named page opened by tapping a matching label may use a completion judgment. Require a changed screen in the same app, visible query or title, no screenshot or drift, an available fallback step, and a score of at least 0.99. Otherwise re-read for the planner.
+- For ambiguous controls, a risk score above 0.01 or missing risk answer requires confirmation. Existing local risky taps always require approval.
+- Before later batch actions, one call asks about risk, prior step success and replanning. A success score below 0.95, a replan score above 0.05 or missing evidence ends the batch. A model decision never overrides local checks.
+- Before each call Budget reserves the [standard rate](https://help.typesafe.ai/articles/5187202169-how-much-does-jev-cost) of $0.042/M input, zero output. Charge measured input at $0.021/M through December 2026 UTC, then standard. Each request counts as a step. Missing usage or transport failures stop the run. Debug goal launches can use `--ez wisp_planner_verify true` to compare planner completion while retaining safety gates.
+
+## Streaming and approvals
+
+Claude Messages and OpenAI-compatible hosted planners stream SSE. Custom endpoints keep buffered JSON. The first complete root object is parsed and the full batch validated before starting an eligible action. Quoted braces and inner objects do not trigger dispatch. Confirmations, optional decision gates and final results wait for billing. Drain the same stream for usage before another call. A broken stream stops without automatic replay. A dispatched action can outlive a broken connection, and missing usage cannot be measured.
+
+The Allow panel does not request keyboard focus. Allow dismisses it before resolving the pending confirmation. Recheck the original window, visible context, draft and target before dispatch. If restoration fails, stop instead of asking again. A second recognized send attempt in one run is blocked. Never test real sends from adb.
+
+Three consecutive unchanged reads after the same tap kind and element id stop the task before another model call. Visual screens are exempt because the tree can remain identical after the picture changes.
+
+## Interruptions, event tracking and batch boundaries
+
+Stop cancels the runner before releasing pause, removes its pointer and disconnects outstanding HTTP work on IO. Backoff uses cancellable delays. Replacement waits for the previous record to finish. Pause invalidates the current turn even after a quick resume. A received reply is charged before discarding a stale plan. An interrupted connection can lose provider usage, so local spend can undercount. Android may finish a gesture already submitted. Debug only: launch MainActivity with `--activity-single-top --ez wisp_stop true` to exercise Stop without touching the screen.
+
+External accessibility events advance a revision counter. Wisp checks the active application window before dispatching screen-bound actions. It refreshes target nodes by id and rechecks the tree on revisions for coordinate actions, global navigation, questions and completion. Text-only completion can ignore layout motion. Back can tolerate up to two disappearing labels if six distinct labels remain in order in the same window. This is event-driven observation, with no continuous video upload.
+
+An editable-field tap immediately followed by typing on the same id is redundant unless risky. Scroll and submit terminate a batch. For navigation, the planner can return `{"action":"back","finishOnReturn":"Returned to the list."}`. Wisp compares the original page's ordered labelled content, field types and check states after Back from a different page in the same app, allowing time for outgoing labels to clear. A mismatch falls back to planning. This verifies the return only, not the truth of any other claim in the message.

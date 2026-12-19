@@ -1,6 +1,7 @@
 package com.chavan.wisp.feature.agent.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -29,7 +30,10 @@ class SettingsStore(context: Context) {
         val provider = stringPreferencesKey("provider")
         val model = stringPreferencesKey("model")
         val baseUrl = stringPreferencesKey("base_url")
-        val apiKey = stringPreferencesKey("api_key_enc")
+        val legacyKey = stringPreferencesKey("api_key_enc")
+        val jev = booleanPreferencesKey("typesafe_enabled")
+        val jevKey = stringPreferencesKey("typesafe_key_enc")
+        fun key(s: AgentSettings) = stringPreferencesKey("key_" + s.credentialScope)
         val maxReply = intPreferencesKey("max_reply")
         val task = longPreferencesKey("task_micros")
         val day = longPreferencesKey("day_micros")
@@ -44,11 +48,12 @@ class SettingsStore(context: Context) {
         val defaults = Limits()
         val provider = Provider.entries.firstOrNull { it.name == p[Keys.provider] } ?: Provider.ANTHROPIC
         val model = p[Keys.model].orEmpty()
-        AgentSettings(
-            provider = provider,
+        val endpoint = AgentSettings(provider = provider, baseUrl = p[Keys.baseUrl].orEmpty())
+        endpoint.copy(
             model = model,
-            baseUrl = p[Keys.baseUrl].orEmpty(),
-            apiKey = p[Keys.apiKey]?.let(KeyVault::decrypt).orEmpty(),
+            jevEnabled = p[Keys.jev] ?: false,
+            jevKey = p[Keys.jevKey]?.let(KeyVault::decrypt).orEmpty(),
+            apiKey = (p[Keys.key(endpoint)] ?: p[Keys.legacyKey])?.let(KeyVault::decrypt).orEmpty(),
             customPrice = p[Keys.price(model.ifBlank { provider.defaultModel })]?.let(::parsePrice),
             limits = Limits(
                 maxReplyTokens = p[Keys.maxReply] ?: defaults.maxReplyTokens,
@@ -67,15 +72,30 @@ class SettingsStore(context: Context) {
     suspend fun save(settings: AgentSettings, newKey: String) {
         val encrypted = newKey.trim().takeIf { it.isNotEmpty() }?.let { withContext(Dispatchers.Default) { KeyVault.encrypt(it) } }
         store.edit { p ->
+            // Bind the original encrypted key to the old endpoint before switching providers.
+            p.remove(stringPreferencesKey("jev_key_enc"))
+            p.remove(Keys.legacyKey)?.let { old ->
+                val provider = Provider.entries.firstOrNull { it.name == p[Keys.provider] } ?: Provider.ANTHROPIC
+                p[Keys.key(AgentSettings(provider = provider, baseUrl = p[Keys.baseUrl].orEmpty()))] = old
+            }
+            p[Keys.jev] = settings.jevEnabled
             p[Keys.provider] = settings.provider.name
             p[Keys.model] = settings.model.trim()
             p[Keys.baseUrl] = settings.baseUrl.trim()
-            encrypted?.let { p[Keys.apiKey] = it }
+            encrypted?.let { p[Keys.key(settings)] = it }
             settings.customPrice?.let { p[Keys.price(settings.effectiveModel)] = "${it.inputPerMillion},${it.outputPerMillion}" }
             p[Keys.maxReply] = settings.limits.maxReplyTokens
             p[Keys.task] = settings.limits.taskMicros
             p[Keys.day] = settings.limits.dayMicros
             p[Keys.steps] = settings.limits.maxSteps
+        }
+    }
+
+    suspend fun setJevKey(key: String) {
+        val encrypted = withContext(Dispatchers.Default) { KeyVault.encrypt(key.trim()) }
+        store.edit {
+            it[Keys.jevKey] = encrypted
+            it[Keys.jev] = true
         }
     }
 

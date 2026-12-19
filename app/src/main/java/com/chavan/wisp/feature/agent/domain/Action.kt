@@ -25,7 +25,7 @@ sealed interface Action {
     data class Type(val id: Int, val text: String, val submit: Boolean = false, override val why: String? = null) : Action
     data class Scroll(val id: Int?, val direction: Direction, override val why: String? = null) : Action
     data class OpenApp(val name: String, override val why: String? = null) : Action
-    data class Back(override val why: String? = null) : Action
+    data class Back(override val why: String? = null, val finishOnReturn: String? = null) : Action
     data class Home(override val why: String? = null) : Action
     data class Wait(override val why: String? = null) : Action
     /** Press, move through [points] (screenshot or list pixels), release: draw, drag a piece, move a slider. */
@@ -78,7 +78,7 @@ private fun actionOf(obj: JsonObject): Action {
             why,
         )
         "open_app" -> Action.OpenApp(requireNotNull(str("name")) { "missing name" }, why)
-        "back" -> Action.Back(why)
+        "back" -> Action.Back(why, str("finishOnReturn")?.takeIf { it.isNotBlank() })
         "home" -> Action.Home(why)
         "wait" -> Action.Wait(why)
         "look" -> Action.Look(why)
@@ -120,4 +120,16 @@ fun Action.describe(labelOf: (Int) -> String): String = when (this) {
     is Action.Wait -> "Wait"
     is Action.Done -> "Done"
     is Action.Ask -> "Ask \"$question\""
+}
+
+/** Typing already focuses an editable field. Never carry old ids across a submit or scroll. */
+fun prepareBatch(actions: List<Action>, screen: Screen): List<Action> = buildList {
+    for ((index, action) in actions.withIndex()) {
+        val next = actions.getOrNull(index + 1)
+        if (action is Action.Tap && next is Action.Type && action.id == next.id &&
+            screen.elements.any { it.id == action.id && it.kind == ElementKind.EDIT && !isRisky(it.label) }
+        ) continue
+        add(action)
+        if (action is Action.Scroll || action is Action.Type && action.submit) break
+    }
 }
