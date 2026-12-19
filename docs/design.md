@@ -5,8 +5,8 @@
 This file lists only what is different in Wisp.
 
 ## Brand
-- Accent **Teal** `#0E7C86` light / `#5FD0D8` dark on cool neutrals (`#F2F4F5` / `#0B0D0E`). Rose stays ReadFirst's.
-- Wallpaper (Material You) is used on Android 12+ when the user picks it later; v0 ships Teal only.
+- Accent **Ultraviolet** `#6C4DFF` light / `#A894FF` dark on cool neutrals (`#F2F4F5` / `#0B0D0E`). Rose stays ReadFirst's.
+- Wallpaper (Material You) is used on Android 12+ when the user picks it later; v0 ships Ultraviolet only.
 
 ## Screens in v0
 ### Setup (the only app screen)
@@ -23,3 +23,6 @@ Callytics-style settings on ReadFirst's tokens: grey page, white rounded cards, 
 - The panel hides itself while an action runs so it never covers the target, and comes back when the task ends or needs the user.
 - Haptics: Go = Confirm, Stop = Reject, done = Confirm.
 - All strings in `res/values/strings.xml` (English only in v0; add languages later the ReadFirst way).
+
+## Brand mark
+`WispMark` (`core/designsystem/component/WispMark.kt`, same shape as `ic_launcher_foreground.xml`): a rounded pointer whose tail curls into a wisp, with a spark at the tip. Used for the launcher icon, the floating bubble, the panel header and the example rows; the on-screen action cursor uses the same pointer shape in the brand colour.

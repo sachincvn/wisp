@@ -33,7 +33,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
+import com.chavan.wisp.core.designsystem.component.WispMark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Stop
@@ -282,7 +282,7 @@ private fun Launcher(working: Boolean, moveBy: (Float, Float) -> Unit, onTap: ()
             contentAlignment = Alignment.Center,
         ) {
             if (working) CircularProgressIndicator(Modifier.size(34.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 1.5.dp)
-            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+            Icon(WispMark, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -347,7 +347,7 @@ private fun Panel(
                         .background(MaterialTheme.colorScheme.outlineVariant, CircleShape),
                 )
                 Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xxs), verticalAlignment = Alignment.CenterVertically) {
-                    IconTile(Icons.Rounded.AutoAwesome, size = 32)
+                    IconTile(WispMark, size = 32)
                     Spacer(Modifier.width(Spacing.sm))
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

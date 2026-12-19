@@ -174,7 +174,8 @@ class AgentRunner(
             val reply = LlmClient.complete(settings, SYSTEM_PROMPT, message)
             val t2 = SystemClock.uptimeMillis()
             modelMs += t2 - t1
-            val micros = (reply.reportedCostUsd ?: settings.price?.cost(reply.inputTokens, reply.outputTokens) ?: 0.0).toMicros()
+            Log.i(TAG, "usage in=${reply.inputTokens} out=${reply.outputTokens} cacheWrite=${reply.cacheWriteTokens} cacheRead=${reply.cacheReadTokens}")
+            val micros = (reply.reportedCostUsd ?: settings.price?.cost(reply.inputTokens, reply.outputTokens, reply.cacheWriteTokens, reply.cacheReadTokens) ?: 0.0).toMicros()
             taskTokens += reply.tokens
             taskMicros += micros
             store.addUsage(micros, reply.tokens)

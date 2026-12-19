@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -17,7 +18,7 @@ sealed interface Action {
 
     data class Tap(val id: Int, override val why: String? = null) : Action
     data class LongPress(val id: Int, override val why: String? = null) : Action
-    data class Type(val id: Int, val text: String, override val why: String? = null) : Action
+    data class Type(val id: Int, val text: String, val submit: Boolean = false, override val why: String? = null) : Action
     data class Scroll(val id: Int?, val direction: Direction, override val why: String? = null) : Action
     data class OpenApp(val name: String, override val why: String? = null) : Action
     data class Back(override val why: String? = null) : Action
@@ -42,7 +43,7 @@ fun parseAction(reply: String): Action {
     return when (val name = str("action")?.lowercase()) {
         "tap", "click" -> Action.Tap(id(), why)
         "long_press" -> Action.LongPress(id(), why)
-        "type" -> Action.Type(id(), requireNotNull(str("text")) { "missing text" }, why)
+        "type" -> Action.Type(id(), requireNotNull(str("text")) { "missing text" }, obj["submit"]?.jsonPrimitive?.booleanOrNull == true, why)
         "scroll" -> Action.Scroll(
             int("id"),
             Direction.entries.firstOrNull { it.name.equals(str("direction"), ignoreCase = true) } ?: Direction.DOWN,
@@ -72,7 +73,7 @@ fun isRisky(label: String): Boolean = riskyWords.containsMatchIn(label)
 fun Action.describe(labelOf: (Int) -> String): String = when (this) {
     is Action.Tap -> "Tap '${labelOf(id)}'"
     is Action.LongPress -> "Long-press '${labelOf(id)}'"
-    is Action.Type -> "Type \"$text\""
+    is Action.Type -> "Type \"$text\"" + if (submit) " and submit" else ""
     is Action.Scroll -> "Scroll ${direction.name.lowercase()}"
     is Action.OpenApp -> "Open $name"
     is Action.Back -> "Back"

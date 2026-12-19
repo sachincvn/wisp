@@ -25,9 +25,11 @@ Measure first, then cut, step by step:
    - `step_done`: did the last action work? Lets the loop skip a planner call after simple steps.
    - `needs_replan`: is the plan still valid after this screen?
    Candidates: **Jev** (TypeSafe; `typesafe/jev-1.14` through OpenRouter's Decisions API, same key as the planner), structured JSON from Claude Haiku 5.5, or the OpenAI and Gemini Decisions APIs. A broken or empty decision asks the user instead of running (fail closed), like Freefall.
-4. Stream the model reply and act as soon as the first complete JSON arrives.
-5. Several actions per reply (`tap 3`, `type 5 "lofi"`, `tap 9`) when the screen won't change in between.
-6. Cache the system prompt (Anthropic prompt caching) and keep the HTTP connection open. Note: our system prompt (~500 tokens) is below the minimum cacheable prefix, so caching pays only once the prompt grows; HttpURLConnection already keeps connections alive.
+4. ✅ **Type and submit** in one action (`"submit":true` presses the keyboard's search/enter), saving a step on every search.
+5. Stream the model reply and act as soon as the first complete JSON arrives.
+6. Several actions per reply (`tap 3`, `type 5 "lofi"`, `tap 9`) when the screen won't change in between.
+7. ✅ Prompt caching (system prompt, ~920 tokens, cached on every step after the first; cache reads priced at 10%, or 5% on Opus/Sonnet 5.5), connections reused (no `disconnect()`), retries with backoff on 408/429/5xx/529 and dropped connections, "no internet connection" when offline.
+   Measured (Haiku 5.5, 20 Dec): YouTube search 4 steps / 11.7 s, model ~1.1–1.6 s per step.
 **Exit check:** first action within 1.5 s of Go and a median step under 1.2 s on the test phone, with Phase 1's success rate the same or better.
 
 ## Phase 3: Python brain (only if Phase 2 data says we need it)

@@ -21,16 +21,26 @@ import kotlinx.serialization.json.putJsonObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.UnknownHostException
 
-/** [reportedCostUsd] is the provider's own charge when it returns one (OpenRouter). */
-data class LlmReply(val text: String, val inputTokens: Int, val outputTokens: Int, val reportedCostUsd: Double? = null) {
-    val tokens: Int get() = inputTokens + outputTokens
+/** [inputTokens] excludes cached input, which is counted separately. [reportedCostUsd] is the provider's own charge when it returns one (OpenRouter). */
+data class LlmReply(
+    val text: String,
+    val inputTokens: Int,
+    val outputTokens: Int,
+    val reportedCostUsd: Double? = null,
+    val cacheWriteTokens: Int = 0,
+    val cacheReadTokens: Int = 0,
+) {
+    val tokens: Int get() = inputTokens + outputTokens + cacheWriteTokens + cacheReadTokens
 }
 
 class LlmException(message: String) : IOException(message)
 
 object LlmClient {
     private const val ANTHROPIC_VERSION = "2026-10-21"
+    private const val MAX_RETRIES = 2
+    private const val MAX_WAIT_MS = 4_000L
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun complete(settings: AgentSettings, system: String, user: String): LlmReply = withContext(Dispatchers.IO) {
@@ -43,7 +53,14 @@ object LlmClient {
         val body = buildJsonObject {
             put("model", model)
             put("max_tokens", s.limits.maxReplyTokens)
-            put("system", system)
+            // The system prompt is the same every step, so it is cached: later steps read it at a fraction of the price.
+            putJsonArray("system") {
+                addJsonObject {
+                    put("type", "text")
+                    put("text", system)
+                    putJsonObject("cache_control") { put("type", "ephemeral") }
+                }
+            }
             putJsonArray("messages") { addJsonObject { put("role", "user"); put("content", user) } }
             // Low effort keeps thinking short: a phone step needs a quick pick, not deep reasoning.
             if (supportsEffort(model)) putJsonObject("output_config") { put("effort", "low") }
@@ -61,8 +78,10 @@ object LlmClient {
             .filter { it["type"]?.jsonPrimitive?.contentOrNull == "text" }
             .joinToString("") { it["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
         val usage = res["usage"]?.jsonObject
-        val input = usage.int("input_tokens") + usage.int("cache_creation_input_tokens") + usage.int("cache_read_input_tokens")
-        return LlmReply(text, input, usage.int("output_tokens"))
+        return LlmReply(
+            text, usage.int("input_tokens"), usage.int("output_tokens"),
+            cacheWriteTokens = usage.int("cache_creation_input_tokens"), cacheReadTokens = usage.int("cache_read_input_tokens"),
+        )
     }
 
     private fun openAiCompatible(s: AgentSettings, system: String, user: String): LlmReply {
@@ -84,7 +103,27 @@ object LlmClient {
         return LlmReply(text, usage.int("prompt_tokens"), usage.int("completion_tokens"), cost)
     }
 
+    /** Retries what is usually temporary (rate limits, overload, dropped connections) a few times before giving up. */
     private fun post(url: String, headers: Map<String, String>, body: JsonObject): JsonObject {
+        var attempt = 0
+        while (true) {
+            try {
+                return postOnce(url, headers, body)
+            } catch (e: Retryable) {
+                if (++attempt > MAX_RETRIES) throw LlmException(e.message ?: "the service is busy")
+                Thread.sleep(e.waitMs ?: (500L shl (attempt - 1)))
+            } catch (e: UnknownHostException) {
+                throw LlmException("no internet connection")
+            } catch (e: IOException) {
+                if (e is LlmException || ++attempt > MAX_RETRIES) throw if (e is LlmException) e else LlmException("network error: ${e.message}")
+                Thread.sleep(500L shl (attempt - 1))
+            }
+        }
+    }
+
+    private class Retryable(message: String, val waitMs: Long?) : Exception(message)
+
+    private fun postOnce(url: String, headers: Map<String, String>, body: JsonObject): JsonObject {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
@@ -93,15 +132,16 @@ object LlmClient {
             setRequestProperty("Content-Type", "application/json")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
-        try {
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = conn.responseCode
-            val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw LlmException("HTTP $code: ${errorMessage(text)}")
-            return json.parseToJsonElement(text).jsonObject
-        } finally {
-            conn.disconnect()
+        // No disconnect(): reading the body to the end lets HttpURLConnection reuse the socket, so later steps skip the TLS handshake.
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code == 429 || code == 408 || code == 529 || code in 500..599) {
+            val wait = conn.getHeaderField("retry-after")?.toDoubleOrNull()?.let { (it * 1000).toLong().coerceAtMost(MAX_WAIT_MS) }
+            throw Retryable("HTTP $code: ${errorMessage(text)}", wait)
         }
+        if (code !in 200..299) throw LlmException("HTTP $code: ${errorMessage(text)}")
+        return json.parseToJsonElement(text).jsonObject
     }
 
     private fun errorMessage(body: String): String = runCatching {

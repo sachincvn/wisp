@@ -38,7 +38,7 @@ private val Shapes = Shapes(
 )
 
 private fun scheme(dark: Boolean) = run {
-    val accent = if (dark) Color(0xFF5FD0D8) else Color(0xFF0E7C86)
+    val accent = if (dark) Color(0xFFA894FF) else Color(0xFF6C4DFF)
     val screen = if (dark) Color(0xFF0B0D0E) else Color(0xFFF2F4F5)
     val card = if (dark) Color(0xFF1A1D1F) else Color.White
     val label = if (dark) Color.White else Color(0xFF111114)

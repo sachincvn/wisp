@@ -30,6 +30,19 @@ class ActionParserTest {
     @Test(expected = IllegalArgumentException::class) fun rejectsBrokenJson() { parseAction("{action: tap") }
 }
 
+class CacheAndSubmitTest {
+    @Test fun cachedTokensArePricedSeparately() {
+        // Haiku 5.5: 1,000 cached read at 10% of $0.10/M, 200 fresh input, 50 output.
+        val p = Price(0.10, 0.50)
+        assertEquals(10L + 20L + 25L, p.cost(200, 50, cacheReadTokens = 1_000).toMicros())
+        assertEquals(125L, p.cost(0, 0, cacheWriteTokens = 1_000).toMicros())
+    }
+    @Test fun parsesTypeAndSubmit() = assertEquals(
+        Action.Type(3, "lofi", submit = true),
+        parseAction("""{"action":"type","id":3,"text":"lofi","submit":true}"""),
+    )
+}
+
 class AskParseTest {
     @Test fun parsesQuestionWithOptions() = assertEquals(
         Action.Ask("Which source?", listOf("Website", "Referral")),
@@ -68,7 +81,7 @@ class BudgetTest {
     @Test fun refusesUnpricedModel() = assertTrue(checkBudget(limits, null, 0, 0, 0, 10)!!.contains("price"))
     @Test fun freeLocalModelNeverHitsMoneyCaps() = assertNull(checkBudget(limits, Price(0.0, 0.0), 4, 10_000, 50_000, 100_000))
     @Test fun costUsesRealInputAndOutputTokens() = assertEquals(2_000L, price.cost(1_000, 100).toMicros())
-    @Test fun knowsAnthropicPrices() = assertEquals(Price(4.0, 20.0), builtInPrice("claude-opus-5-5"))
+    @Test fun knowsAnthropicPrices() = assertEquals(Price(4.0, 20.0, cacheReadFactor = 0.05), builtInPrice("claude-opus-5-5"))
 }
 
 class ScreenFormatTest {

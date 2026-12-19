@@ -6,7 +6,7 @@ Each turn you get the goal, the steps you already took, and the current screen a
 Reply with exactly one JSON object and nothing else. Choose one:
 {"action":"tap","id":N}
 {"action":"long_press","id":N}
-{"action":"type","id":N,"text":"..."}            replaces the text of edit field N
+{"action":"type","id":N,"text":"...","submit":true}  replaces the text of edit field N; "submit":true then presses the keyboard's search/enter key (use it for search boxes)
 {"action":"scroll","id":N,"direction":"down"}    up/down/left/right; omit id to scroll the screen
 {"action":"open_app","name":"App name"}          faster than hunting for an icon
 {"action":"back"}

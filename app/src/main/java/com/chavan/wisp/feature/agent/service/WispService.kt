@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
@@ -149,7 +150,7 @@ class WispService : AccessibilityService() {
         // tap() and type() return null on success, so check for a missing node first instead of using ?: on their result.
         is Action.Tap -> node(action.id).let { if (it == null) "no element ${action.id}" else tap(it, long = false) }
         is Action.LongPress -> node(action.id).let { if (it == null) "no element ${action.id}" else tap(it, long = true) }
-        is Action.Type -> node(action.id).let { if (it == null) "no element ${action.id}" else type(it, action.text) }
+        is Action.Type -> node(action.id).let { if (it == null) "no element ${action.id}" else type(it, action.text, action.submit) }
         is Action.Scroll -> scroll(action.id?.let(::node), action.direction)
         is Action.OpenApp -> openApp(action.name)
         is Action.Back -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed"
@@ -176,12 +177,16 @@ class WispService : AccessibilityService() {
         return if (gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), if (long) 650 else 60)) null else "tap failed"
     }
 
-    private fun type(node: AccessibilityNodeInfo, text: String): String? {
+    private fun type(node: AccessibilityNodeInfo, text: String, submit: Boolean): String? {
         val field = if (node.isEditable) node else node.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
             ?: return "element is not a text field"
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         if (!field.isFocused) field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        return if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) null else "could not type there"
+        if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "could not type there"
+        if (!submit) return null
+        // The IME action (search/enter) needs Android 11; older phones tap the search suggestion instead.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "typed, but this Android version can't press enter: tap the search button or a suggestion"
+        return if (field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) null else "typed, but enter didn't work: tap the search button or a suggestion"
     }
 
     private suspend fun scroll(node: AccessibilityNodeInfo?, direction: Direction): String? {
