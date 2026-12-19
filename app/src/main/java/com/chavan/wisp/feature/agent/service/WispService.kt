@@ -16,6 +16,7 @@ import com.chavan.wisp.feature.agent.domain.Action
 import com.chavan.wisp.feature.agent.domain.Direction
 import com.chavan.wisp.feature.agent.domain.ElementKind
 import com.chavan.wisp.feature.agent.domain.Screen
+import com.chavan.wisp.feature.agent.domain.UNKNOWN_APP
 import com.chavan.wisp.feature.agent.domain.ScreenElement
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,20 @@ class WispService : AccessibilityService() {
         }
     }
 
+    /** Screens that are never the task: home screen(s), the notification shade, Wisp's own app. */
+    fun detourApps(): Set<String> = homeApps + setOf("com.android.systemui", OWN_APP)
+
+    private val homeApps: Set<String> by lazy {
+        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+            .map { it.activityInfo.packageName }.toSet()
+    }
+
+    /** Brings [pkg]'s existing task to the front as it was left, without restarting it. */
+    fun bringBack(pkg: String): Boolean {
+        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        return runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
     // Some apps (Flutter, custom views) accept the accessibility click but ignore it; a real touch works there.
     private var touchNext: Pair<Int, Int>? = null
     fun preferTouchAt(x: Int, y: Int) { touchNext = x to y }
@@ -84,12 +99,16 @@ class WispService : AccessibilityService() {
         val start = SystemClock.uptimeMillis()
         while (true) {
             val screen = readOnce()
-            if (screen.elements.isNotEmpty() || SystemClock.uptimeMillis() - start >= maxWaitMs) return screen
+            if (screen.app == OWN_APP || screen.elements.isNotEmpty() || SystemClock.uptimeMillis() - start >= maxWaitMs) return screen
             delay(100)
         }
     }
 
     private fun readOnce(): Screen {
+        // Wisp never reads or taps its own app; say so instead of showing the model an empty screen.
+        if (rootInActiveWindow?.packageName == packageName && windows.none { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive && it.root?.packageName != packageName }) {
+            return Screen(OWN_APP, emptyList())
+        }
         val roots = windows
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             .mapNotNull { it.root }
@@ -123,7 +142,7 @@ class WispService : AccessibilityService() {
         }
         roots.forEach(::visit)
         nodes = found
-        return Screen(roots.firstOrNull()?.packageName?.toString() ?: "unknown", elements)
+        return Screen(roots.firstOrNull()?.packageName?.toString() ?: UNKNOWN_APP, elements)
     }
 
     suspend fun perform(action: Action): String? = when (action) {
@@ -235,6 +254,7 @@ class WispService : AccessibilityService() {
     }
 
     companion object {
+        const val OWN_APP = "Wisp's own app (you can't use it: open the app you need, or go home)"
         /** The live runner while the service is on, so the app's own screens can start and watch tasks. */
         val connected = MutableStateFlow<AgentRunner?>(null)
     }

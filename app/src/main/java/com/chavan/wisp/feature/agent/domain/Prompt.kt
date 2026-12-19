@@ -36,7 +36,7 @@ Rules:
 const val HISTORY_STEPS = 8
 
 // Stateless turns keep the cost per step flat instead of growing with a chat history.
-fun turnMessage(goal: String, history: List<String>, screen: Screen, answers: List<String> = emptyList()): String = buildString {
+fun turnMessage(goal: String, history: List<String>, screen: Screen, answers: List<String> = emptyList(), note: String? = null): String = buildString {
     append("Goal: ").append(goal).append("\n\n")
     // Answers stay for the whole task, even after their step drops out of the recent history.
     if (answers.isNotEmpty()) {
@@ -47,6 +47,7 @@ fun turnMessage(goal: String, history: List<String>, screen: Screen, answers: Li
     append("Steps so far (your own actions):\n")
     if (history.isEmpty()) append("(none)\n")
     else history.takeLast(HISTORY_STEPS).forEach { append("- ").append(it).append('\n') }
+    note?.let { append("\nNote: ").append(it).append('\n') }
     append("\nCurrent screen:\n").append(formatScreen(screen))
 }
 

@@ -123,3 +123,19 @@ class InstantTest {
         assertNull(instantCommand("open the latest photo my sister sent me"))
     }
 }
+
+class DriftTest {
+    private val detours = setOf("launcher", "com.android.systemui")
+
+    @Test fun noTaskAppYet() = assertEquals(Drift.NONE, drift(null, "launcher", null, detours))
+    @Test fun sameApp() = assertEquals(Drift.NONE, drift("youtube", "youtube", Action.Tap(1), detours))
+    @Test fun homeScreenPoppedUpIsUndone() = assertEquals(Drift.RETURN, drift("youtube", "launcher", Action.Tap(1), detours))
+    @Test fun shadeIsUndoneEvenAfterBack() = assertEquals(Drift.RETURN, drift("youtube", "com.android.systemui", Action.Back(), detours))
+    @Test fun ownMovesAreNotDrift() {
+        assertEquals(Drift.NONE, drift("youtube", "launcher", Action.Home(), detours))
+        assertEquals(Drift.NONE, drift("settings", "chrome", Action.OpenApp("Chrome"), detours))
+        assertEquals(Drift.NONE, drift("chrome", "gmail", Action.Back(), detours))
+    }
+    @Test fun otherAppAfterTapIsLeftToModel() = assertEquals(Drift.HINT, drift("leadrat", "chrome", Action.Tap(4), detours))
+}
+

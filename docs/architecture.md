@@ -91,3 +91,9 @@ Ported from the Flutter copilot's `CopilotCursor` (github.com/sachincvn/flutter_
 - The prompt has form rules: fill required fields, ask instead of inventing values, open dropdowns then pick, tap chips, re-read after a choice reveals fields, scroll to Save, check for errors after saving.
 - Debug builds: `--es wisp_answer "…"` answers the current question from adb.
 
+## Self-healing (wrong screen mid-task)
+`Drift.kt` decides, every turn, whether the app in front is the one the task was using (`taskApp`, the last app with content that the agent reached on purpose).
+- **Detours** (home screen, notification shade, Wisp's own app) that the agent didn't cause: `WispService.bringBack` relaunches the task's app with `FLAG_ACTIVITY_NEW_TASK`, which brings its existing task back as it was left, and the loop continues with no model call. At most `MAX_RETURNS` (3) per task.
+- **Another app** the agent didn't open (after a tap): the model gets a note ("you were working in X, Y is now in front…") and decides whether to `open_app` back or carry on, since a link opening the browser can be intended.
+- Wisp's own app is never read or tapped; when it is in front the model is told so instead of seeing an empty screen.
+

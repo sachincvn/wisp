@@ -13,6 +13,9 @@ import com.chavan.wisp.feature.agent.domain.checkBudget
 import com.chavan.wisp.feature.agent.domain.describe
 import com.chavan.wisp.feature.agent.domain.estimateTokens
 import com.chavan.wisp.feature.agent.domain.isRisky
+import com.chavan.wisp.feature.agent.domain.Drift
+import com.chavan.wisp.feature.agent.domain.MAX_RETURNS
+import com.chavan.wisp.feature.agent.domain.drift
 import com.chavan.wisp.feature.agent.domain.instantCommand
 import com.chavan.wisp.feature.agent.domain.Screen
 import com.chavan.wisp.feature.agent.domain.ScreenElement
@@ -133,7 +136,9 @@ class AgentRunner(
         if (!settings.isReady) return RunState.NotSetUp
         var badReplies = 0
         var previous: Screen? = null
-        var lastAction: Action? = null
+        var lastAction: Action? = instantCommand(goal)?.action
+        var taskApp: String? = null
+        var returns = 0
         var lastTarget: ScreenElement? = null
         while (true) {
             waitIfPaused()
@@ -145,9 +150,22 @@ class AgentRunner(
                 lastTarget?.let { service.preferTouchAt(it.centerX, it.centerY) }
             }
             previous = null
+            val acted = lastAction
             lastAction = null
             val screen = service.readScreen()
-            val message = turnMessage(goal, history, screen, answers)
+            val drift = drift(taskApp, screen.app, acted, service.detourApps())
+            if (drift == Drift.RETURN && returns < MAX_RETURNS && service.bringBack(taskApp!!)) {
+                returns++
+                Log.i(TAG, "drift: ${screen.app} came up, brought back $taskApp")
+                _pointer.value = Pointer(null, null, "Going back to the task", press = false)
+                history += "Another screen came up by itself; went back to the app you were using"
+                continue
+            }
+            if (drift == Drift.NONE && screen.elements.isNotEmpty()) taskApp = screen.app
+            val driftNote = if (drift == Drift.HINT) "You were working in $taskApp, but ${screen.app} is now in front and you didn't open it. " +
+                "If it isn't part of the goal, use open_app to go back; otherwise carry on here." else null
+            if (drift == Drift.HINT) taskApp = screen.app // the model decides from here; don't nag every turn
+            val message = turnMessage(goal, history, screen, answers, driftNote)
             val t1 = SystemClock.uptimeMillis()
 
             checkBudget(settings.limits, settings.price, steps, taskMicros, store.currentUsage().spentMicros, estimateTokens(SYSTEM_PROMPT, message))
