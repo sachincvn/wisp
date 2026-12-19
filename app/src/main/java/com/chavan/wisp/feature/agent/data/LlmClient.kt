@@ -43,11 +43,12 @@ object LlmClient {
     private const val MAX_WAIT_MS = 4_000L
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun complete(settings: AgentSettings, system: String, user: String): LlmReply = withContext(Dispatchers.IO) {
-        if (settings.provider == Provider.ANTHROPIC) anthropic(settings, system, user) else openAiCompatible(settings, system, user)
+    /** [jpeg] is an optional base64 JPEG screenshot sent with the text. */
+    suspend fun complete(settings: AgentSettings, system: String, user: String, jpeg: String? = null): LlmReply = withContext(Dispatchers.IO) {
+        if (settings.provider == Provider.ANTHROPIC) anthropic(settings, system, user, jpeg) else openAiCompatible(settings, system, user, jpeg)
     }
 
-    private fun anthropic(s: AgentSettings, system: String, user: String): LlmReply {
+    private fun anthropic(s: AgentSettings, system: String, user: String, jpeg: String?): LlmReply {
         val model = s.effectiveModel
         val withFallback = model in refusalFallbackModels
         val body = buildJsonObject {
@@ -61,9 +62,22 @@ object LlmClient {
                     putJsonObject("cache_control") { put("type", "ephemeral") }
                 }
             }
-            putJsonArray("messages") { addJsonObject { put("role", "user"); put("content", user) } }
+            putJsonArray("messages") {
+                addJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        if (jpeg != null) addJsonObject {
+                            put("type", "image")
+                            putJsonObject("source") { put("type", "base64"); put("media_type", "image/jpeg"); put("data", jpeg) }
+                        }
+                        addJsonObject { put("type", "text"); put("text", user) }
+                    }
+                }
+            }
             // Low effort keeps thinking short: a phone step needs a quick pick, not deep reasoning.
             if (supportsEffort(model)) putJsonObject("output_config") { put("effort", "low") }
+            // Thinking off where the model allows it: on Haiku it ran 200–1000 tokens a step, cost 1–2 s and cut replies off.
+            thinkingOff[model]?.let { putJsonObject("thinking") { put("type", it) } }
             if (withFallback) put("fallbacks", "default")
         }
         val headers = buildMap {
@@ -84,14 +98,23 @@ object LlmClient {
         )
     }
 
-    private fun openAiCompatible(s: AgentSettings, system: String, user: String): LlmReply {
+    private fun openAiCompatible(s: AgentSettings, system: String, user: String, jpeg: String?): LlmReply {
         val body = buildJsonObject {
             put("model", s.effectiveModel)
             // OpenAI's own API replaced max_tokens; Gemini, OpenRouter and local servers still take it.
             put(if (s.provider == Provider.OPENAI) "max_completion_tokens" else "max_tokens", s.limits.maxReplyTokens)
             putJsonArray("messages") {
                 addJsonObject { put("role", "system"); put("content", system) }
-                addJsonObject { put("role", "user"); put("content", user) }
+                addJsonObject {
+                    put("role", "user")
+                    if (jpeg == null) put("content", user) else putJsonArray("content") {
+                        addJsonObject { put("type", "text"); put("text", user) }
+                        addJsonObject {
+                            put("type", "image_url")
+                            putJsonObject("image_url") { put("url", "data:image/jpeg;base64,$jpeg") }
+                        }
+                    }
+                }
             }
             if (s.provider == Provider.OPENROUTER) putJsonObject("usage") { put("include", true) }
         }
@@ -152,6 +175,11 @@ object LlmClient {
     private fun JsonObject?.int(key: String): Int = this?.get(key)?.jsonPrimitive?.intOrNull ?: 0
 
     // shortcut: model-name lists for optional request fields; replace with a Models API lookup if users hit 400s on new models.
+    // shortcut: models known to accept thinking off at effort low; Opus 5.5 and Fable can't turn it off. Extend as models ship.
+    private val thinkingOff = mapOf(
+        "claude-haiku-5-5" to "disabled", "claude-sonnet-5" to "disabled", "claude-opus-5" to "disabled",
+        "claude-sonnet-5-5" to "between_tools",
+    )
     private val refusalFallbackModels = setOf("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1")
     private fun supportsEffort(model: String) =
         model.startsWith("claude-") && listOf("haiku-4", "sonnet-4-5", "-3-", "3-5", "3-7").none { it in model }

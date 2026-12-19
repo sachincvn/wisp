@@ -6,6 +6,9 @@ Each turn you get the goal, the steps you already took, and the current screen a
 Reply with exactly one JSON object and nothing else. Choose one:
 {"action":"tap","id":N}
 {"action":"long_press","id":N}
+{"action":"tap","x":X,"y":Y}                     tap a point (use the screenshot when one is attached), for things not in the list
+{"action":"drag","points":[[x,y],[x,y],...]}       press, move through the points, release: draw a line or shape, move a piece, swipe a slider (2 to 50 points; many points make a smooth curve)
+{"action":"look"}                                send a screenshot with the next turn: for games, boards, canvases, drawings, maps, pictures, or when the list doesn't show what you need
 {"action":"type","id":N,"text":"...","submit":true}  replaces the text of edit field N; "submit":true then presses the keyboard's search/enter key (use it for search boxes)
 {"action":"scroll","id":N,"direction":"down"}    up/down/left/right; omit id to scroll the screen
 {"action":"open_app","name":"App name"}          faster than hunting for an icon
@@ -15,7 +18,7 @@ Reply with exactly one JSON object and nothing else. Choose one:
 {"action":"ask","question":"...","options":["...","..."]}   ask the owner for something only they know; options are optional, up to 6 short choices
 {"action":"done","message":"..."}                goal finished, or it cannot be done
 To save time, send up to 3 actions on the current screen at once: {"actions":[{...},{...}]}. Use it only when every id is on this screen and
-the earlier actions won't replace it (a pawn then its square, a field then Save, several checkboxes). done and ask go alone; open_app, back, home and wait only last.
+the earlier actions won't replace it (a pawn then its square, a field then Save, several strokes of a drawing). done and ask go alone; open_app, back, home, wait and look only last.
 Add "why" to every action: what you are doing, 2 to 5 plain words the owner sees on screen, like "Opening Display" or "Turning on Dark theme".
 The done message is one short sentence saying what you did, like "Turned on Dark theme." or why it can't be done.
 
@@ -39,7 +42,14 @@ Rules:
 const val HISTORY_STEPS = 8
 
 // Stateless turns keep the cost per step flat instead of growing with a chat history.
-fun turnMessage(goal: String, history: List<String>, screen: Screen, answers: List<String> = emptyList(), note: String? = null): String = buildString {
+fun turnMessage(
+    goal: String,
+    history: List<String>,
+    screen: Screen,
+    answers: List<String> = emptyList(),
+    note: String? = null,
+    picture: Picture? = null,
+): String = buildString {
     append("Goal: ").append(goal).append("\n\n")
     // Answers stay for the whole task, even after their step drops out of the recent history.
     if (answers.isNotEmpty()) {
@@ -51,7 +61,14 @@ fun turnMessage(goal: String, history: List<String>, screen: Screen, answers: Li
     if (history.isEmpty()) append("(none)\n")
     else history.takeLast(HISTORY_STEPS).forEach { append("- ").append(it).append('\n') }
     note?.let { append("\nNote: ").append(it).append('\n') }
-    append("\nCurrent screen:\n").append(formatScreen(screen))
+    picture?.let {
+        append("\nA screenshot of the screen is attached (${it.width}×${it.height} px). Positions in the list are in its pixels. ")
+        append("Look at it to understand the screen; for something not in the list, tap it by position.\n")
+    }
+    append("\nCurrent screen:\n").append(formatScreen(screen, picture?.scale ?: 1f))
 }
+
+/** The screenshot sent with a turn; [scale] = picture pixels per screen pixel. */
+data class Picture(val width: Int, val height: Int, val scale: Float)
 
 fun estimateTokens(vararg texts: String): Int = texts.sumOf { it.length } / 4 + 1

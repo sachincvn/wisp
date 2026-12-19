@@ -164,6 +164,12 @@ class Overlay(private val service: WispService, private val runner: AgentRunner)
         owner.stop()
     }
 
+    /** Hides the bubble and cursor for a screenshot, so the picture shows only the app. */
+    fun hideForShot(hidden: Boolean) {
+        cursorView?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        bubbleView?.visibility = if (hidden || panelView != null) View.INVISIBLE else View.VISIBLE
+    }
+
     private fun setPanel(visible: Boolean) {
         // An empty wrap-content window can keep its last frame, so hide the bubble window outright.
         bubbleView?.visibility = if (visible) View.INVISIBLE else View.VISIBLE

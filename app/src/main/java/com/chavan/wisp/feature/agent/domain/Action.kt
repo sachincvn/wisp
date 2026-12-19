@@ -13,18 +13,25 @@ enum class Direction { UP, DOWN, LEFT, RIGHT }
 
 const val MAX_OPTIONS = 6
 const val MAX_BATCH = 3
+const val MAX_DRAG_POINTS = 50
 
 sealed interface Action {
     val why: String?
 
     data class Tap(val id: Int, override val why: String? = null) : Action
     data class LongPress(val id: Int, override val why: String? = null) : Action
+    /** A tap at a point of the screenshot (for things that aren't in the element list). */
+    data class TapAt(val x: Int, val y: Int, override val why: String? = null) : Action
     data class Type(val id: Int, val text: String, val submit: Boolean = false, override val why: String? = null) : Action
     data class Scroll(val id: Int?, val direction: Direction, override val why: String? = null) : Action
     data class OpenApp(val name: String, override val why: String? = null) : Action
     data class Back(override val why: String? = null) : Action
     data class Home(override val why: String? = null) : Action
     data class Wait(override val why: String? = null) : Action
+    /** Press, move through [points] (screenshot or list pixels), release: draw, drag a piece, move a slider. */
+    data class Drag(val points: List<Pair<Int, Int>>, override val why: String? = null) : Action
+    /** Asks for a screenshot with the next turn. */
+    data class Look(override val why: String? = null) : Action
     data class Done(val message: String, override val why: String? = null) : Action
     data class Ask(val question: String, val options: List<String> = emptyList(), override val why: String? = null) : Action
 }
@@ -52,7 +59,7 @@ fun parseActions(reply: String): List<Action> {
     return actions
 }
 
-private fun Action.leavesScreen() = this is Action.OpenApp || this is Action.Back || this is Action.Home || this is Action.Wait
+private fun Action.leavesScreen() = this is Action.OpenApp || this is Action.Back || this is Action.Home || this is Action.Wait || this is Action.Look
 
 private fun actionOf(obj: JsonObject): Action {
 
@@ -62,7 +69,7 @@ private fun actionOf(obj: JsonObject): Action {
     val why = str("why")
 
     return when (val name = str("action")?.lowercase()) {
-        "tap", "click" -> Action.Tap(id(), why)
+        "tap", "click" -> if (int("id") == null && int("x") != null && int("y") != null) Action.TapAt(int("x")!!, int("y")!!, why) else Action.Tap(id(), why)
         "long_press" -> Action.LongPress(id(), why)
         "type" -> Action.Type(id(), requireNotNull(str("text")) { "missing text" }, obj["submit"]?.jsonPrimitive?.booleanOrNull == true, why)
         "scroll" -> Action.Scroll(
@@ -74,6 +81,14 @@ private fun actionOf(obj: JsonObject): Action {
         "back" -> Action.Back(why)
         "home" -> Action.Home(why)
         "wait" -> Action.Wait(why)
+        "look" -> Action.Look(why)
+        "drag", "swipe", "draw" -> Action.Drag(
+            (obj["points"] as? JsonArray).orEmpty().mapNotNull { p ->
+                val xy = (p as? JsonArray)?.mapNotNull { it.jsonPrimitive.intOrNull }
+                if (xy != null && xy.size == 2) xy[0] to xy[1] else null
+            }.take(MAX_DRAG_POINTS).also { require(it.size >= 2) { "drag needs at least 2 points [x,y]" } },
+            why,
+        )
         "done" -> Action.Done(str("message").orEmpty(), why)
         "ask" -> Action.Ask(
             requireNotNull(str("question")) { "missing question" },
@@ -94,6 +109,9 @@ fun isRisky(label: String): Boolean = riskyWords.containsMatchIn(label)
 fun Action.describe(labelOf: (Int) -> String): String = when (this) {
     is Action.Tap -> "Tap '${labelOf(id)}'"
     is Action.LongPress -> "Long-press '${labelOf(id)}'"
+    is Action.TapAt -> "Tap at ($x,$y)"
+    is Action.Drag -> "Drag through ${points.size} points"
+    is Action.Look -> "Look at the screen"
     is Action.Type -> "Type \"$text\"" + if (submit) " and submit" else ""
     is Action.Scroll -> "Scroll ${direction.name.lowercase()}"
     is Action.OpenApp -> "Open $name"

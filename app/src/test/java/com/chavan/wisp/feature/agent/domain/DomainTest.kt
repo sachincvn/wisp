@@ -61,6 +61,36 @@ class BatchParseTest {
     }
 }
 
+class LookTest {
+    private fun el(id: Int, label: String = "", kind: ElementKind = ElementKind.BUTTON) = ScreenElement(id, kind, label, id * 10, id * 10)
+    @Test fun boardOfBlankCellsNeedsAPicture() = assertTrue(needsLook(Screen("chrome", List(81) { el(it + 1) } + el(90, "Resign"))))
+    @Test fun normalAppDoesNot() = assertFalse(needsLook(Screen("settings", List(20) { el(it + 1, "Item $it") } + List(3) { el(30 + it) })))
+    @Test fun emptyScreenNeedsAPicture() = assertTrue(needsLook(Screen("x", emptyList())))
+    @Test fun parsesTapByPosition() = assertEquals(Action.TapAt(120, 640), parseAction("""{"action":"tap","x":120,"y":640}"""))
+    @Test fun listUsesPicturePixels() = assertTrue(formatScreen(Screen("x", listOf(ScreenElement(1, ElementKind.BUTTON, "Go", 1000, 2000))), 0.5f).contains("(500,1000)"))
+    @Test fun nearestFindsTheLabelUnderAPoint() {
+        val s = Screen("x", listOf(ScreenElement(1, ElementKind.BUTTON, "Resign", 700, 1800), ScreenElement(2, ElementKind.BUTTON, "", 705, 1805)))
+        assertEquals("Resign", s.nearest(720, 1820)?.label)
+        assertEquals(null, s.nearest(100, 100))
+    }
+}
+
+class DrawTest {
+    @Test fun parsesDrag() = assertEquals(
+        Action.Drag(listOf(10 to 20, 30 to 40, 50 to 60)),
+        parseAction("""{"action":"drag","points":[[10,20],[30,40],[50,60]]}"""),
+    )
+    @Test fun dragNeedsTwoPoints() {
+        try { parseAction("""{"action":"drag","points":[[10,20]]}"""); fail("expected a rejection") } catch (_: IllegalArgumentException) {}
+    }
+    @Test fun dragKeepsAtMost50Points() =
+        assertEquals(MAX_DRAG_POINTS, (parseAction("""{"action":"drag","points":[${(1..80).joinToString(",") { "[$it,$it]" }}]}""") as Action.Drag).points.size)
+    @Test fun strokesCanBeBatched() = assertEquals(2, parseActions("""{"actions":[{"action":"drag","points":[[1,1],[2,2]]},{"action":"drag","points":[[3,3],[4,4]]}]}""").size)
+    @Test fun lookGoesLast() {
+        try { parseActions("""{"actions":[{"action":"look"},{"action":"tap","id":1}]}"""); fail("expected a rejection") } catch (_: IllegalArgumentException) {}
+    }
+}
+
 class AskParseTest {
     @Test fun parsesQuestionWithOptions() = assertEquals(
         Action.Ask("Which source?", listOf("Website", "Referral")),
@@ -126,9 +156,9 @@ class ScreenFormatTest {
     }
 
     @Test fun capsElementCount() {
-        val many = Screen("x", (1..200).map { ScreenElement(it, ElementKind.TEXT, "t$it", 0, 0) })
+        val many = Screen("x", (1..MAX_ELEMENTS + 50).map { ScreenElement(it, ElementKind.TEXT, "t$it", 0, 0) })
         val text = formatScreen(many)
-        assertFalse(text.contains("[151]"))
+        assertFalse(text.contains("[${MAX_ELEMENTS + 1}]"))
         assertTrue(text.contains("50 more not shown"))
     }
 

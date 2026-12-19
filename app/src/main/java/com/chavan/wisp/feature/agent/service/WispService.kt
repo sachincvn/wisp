@@ -3,11 +3,15 @@ package com.chavan.wisp.feature.agent.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Base64
+import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -24,9 +28,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
 class WispService : AccessibilityService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -95,8 +102,55 @@ class WispService : AccessibilityService() {
     private var touchNext: Pair<Int, Int>? = null
     fun preferTouchAt(x: Int, y: Int) { touchNext = x to y }
 
+    /** Apps where a tap through accessibility did nothing (web games, some Flutter): every tap there is a real touch. */
+    val touchApps = mutableSetOf<String>()
+    private var currentApp = ""
+
+    /** Picture pixels per screen pixel for the last screenshot; 1 when none was taken this step. */
+    private var shotScale = 1f
+
+    /** Screen point for a point of the last screenshot. */
+    fun toScreen(x: Int, y: Int): Pair<Int, Int> = (x / shotScale).roundToInt() to (y / shotScale).roundToInt()
+
+    class Shot(val jpegBase64: String, val width: Int, val height: Int, val scale: Float)
+
+    /** A screenshot without Wisp's own bubble and cursor, scaled down to [SHOT_WIDTH]; null below Android 11 or on failure. */
+    suspend fun screenshot(): Shot? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        overlay?.hideForShot(true)
+        try {
+            delay(60) // let the hidden overlay leave the frame
+            val result = suspendCancellableCoroutine<ScreenshotResult?> { cont ->
+                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                    override fun onSuccess(r: ScreenshotResult) { if (cont.isActive) cont.resume(r) }
+                    override fun onFailure(code: Int) {
+                        Log.w(TAG, "screenshot failed: $code")
+                        if (cont.isActive) cont.resume(null)
+                    }
+                })
+            } ?: return null
+            return withContext(Dispatchers.Default) {
+                val buffer = result.hardwareBuffer
+                val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                val full = hardware?.copy(Bitmap.Config.ARGB_8888, false)
+                hardware?.recycle()
+                buffer.close()
+                if (full == null) return@withContext null
+                val scale = SHOT_WIDTH.toFloat() / full.width
+                val small = Bitmap.createScaledBitmap(full, SHOT_WIDTH, (full.height * scale).roundToInt(), true)
+                full.recycle()
+                val bytes = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
+                shotScale = scale
+                Shot(Base64.encodeToString(bytes, Base64.NO_WRAP), small.width, small.height, scale).also { small.recycle() }
+            }
+        } finally {
+            overlay?.hideForShot(false)
+        }
+    }
+
     /** A new screen can report its window before its content; poll briefly instead of handing the model a blank screen. */
     suspend fun readScreen(maxWaitMs: Long = 1_500): Screen {
+        shotScale = 1f
         val start = SystemClock.uptimeMillis()
         while (true) {
             val screen = readOnce()
@@ -143,6 +197,7 @@ class WispService : AccessibilityService() {
         }
         roots.forEach(::visit)
         nodes = found
+        currentApp = roots.firstOrNull()?.packageName?.toString().orEmpty()
         return Screen(roots.firstOrNull()?.packageName?.toString() ?: UNKNOWN_APP, elements)
     }
 
@@ -150,12 +205,14 @@ class WispService : AccessibilityService() {
         // tap() and type() return null on success, so check for a missing node first instead of using ?: on their result.
         is Action.Tap -> node(action.id).let { if (it == null) "no element ${action.id}" else tap(it, long = false) }
         is Action.LongPress -> node(action.id).let { if (it == null) "no element ${action.id}" else tap(it, long = true) }
+        is Action.TapAt -> toScreen(action.x, action.y).let { (x, y) -> if (gesture(x.toFloat(), y.toFloat(), x.toFloat(), y.toFloat(), 60)) null else "tap failed" }
         is Action.Type -> node(action.id).let { if (it == null) "no element ${action.id}" else type(it, action.text, action.submit) }
         is Action.Scroll -> scroll(action.id?.let(::node), action.direction)
         is Action.OpenApp -> openApp(action.name)
         is Action.Back -> if (performGlobalAction(GLOBAL_ACTION_BACK)) null else "back failed"
         is Action.Home -> if (performGlobalAction(GLOBAL_ACTION_HOME)) null else "home failed"
-        is Action.Wait -> null // the next settle waits for the screen to change
+        is Action.Wait, is Action.Look -> null // the next settle waits for the screen to change
+        is Action.Drag -> drag(action.points.map { (x, y) -> toScreen(x, y) })
         is Action.Done, is Action.Ask -> null
     }
 
@@ -166,7 +223,7 @@ class WispService : AccessibilityService() {
 
     private suspend fun tap(node: AccessibilityNodeInfo, long: Boolean): String? {
         val r = Rect().also(node::getBoundsInScreen)
-        if (touchNext == r.centerX() to r.centerY()) {
+        if (touchNext == r.centerX() to r.centerY() || currentApp in touchApps) {
             touchNext = null
             return if (gesture(r.exactCenterX(), r.exactCenterY(), r.exactCenterX(), r.exactCenterY(), if (long) 650 else 60)) null else "tap failed"
         }
@@ -230,8 +287,20 @@ class WispService : AccessibilityService() {
         return null
     }
 
-    private suspend fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
-        val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
+    private suspend fun drag(points: List<Pair<Int, Int>>): String? {
+        val path = Path().apply {
+            moveTo(points[0].first.toFloat(), points[0].second.toFloat())
+            points.drop(1).forEach { (x, y) -> lineTo(x.toFloat(), y.toFloat()) }
+        }
+        // Slow enough for apps to register the movement; long strokes get more time, capped well under the system limit.
+        val duration = (250L + 40L * points.size).coerceAtMost(3_000L)
+        return if (gesture(path, duration)) null else "drag failed"
+    }
+
+    private suspend fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
+        gesture(Path().apply { moveTo(x1, y1); lineTo(x2, y2) }, durationMs)
+
+    private suspend fun gesture(path: Path, durationMs: Long): Boolean {
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
         return suspendCancellableCoroutine { cont ->
             val sent = dispatchGesture(
@@ -262,6 +331,8 @@ class WispService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "WispAgent"
+        private const val SHOT_WIDTH = 540
         const val OWN_APP = "Wisp's own app (you can't use it: open the app you need, or go home)"
         /** The live runner while the service is on, so the app's own screens can start and watch tasks. */
         val connected = MutableStateFlow<AgentRunner?>(null)

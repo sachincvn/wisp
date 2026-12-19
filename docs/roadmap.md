@@ -1,6 +1,6 @@
 # Wisp roadmap
 
-**Status (20 Dec 2026):** Phase 0 ✅ · Phase 1 ✅ · Phase 2 🔨 (✅ instant commands, latency readout, type+submit, prompt caching, retries, batched actions · ⏳ decider lane, streaming, battery exemption, exit check) · Phase 4 next. Look: dark monochrome, Inter set up like iOS, pointer icon (see `design.md`). Not pushed to GitHub since 563511d (waiting on the owner).
+**Status (20 Dec 2026):** Phase 0 ✅ · Phase 1 ✅ · Phase 2 🔨 (✅ instant commands, latency readout, type+submit, prompt caching, retries, batched actions · ⏳ decider lane, streaming, battery exemption, exit check) · Phase 4 started (screenshots, tap by position, drag). Thinking is off on Haiku/Sonnet for speed. Look: dark monochrome, Inter set up like iOS, pointer icon (see `design.md`). Not pushed to GitHub since 563511d (waiting on the owner).
 
 The goal is a phone agent as fast and dependable as Freefall on the Mac or OpenAI's Skydive. We build it in phases, and each phase ends with something tested on the real phone. We don't start a phase until the previous one meets its exit check.
 
@@ -42,7 +42,8 @@ A Python server (FastAPI + WebSocket, the same shape as Freefall's brain) that r
 - **Cons:** a network hop per step, a server to host, and screen text leaves the phone for one more place.
 - **Decision rule:** keep the loop on the phone unless the bench clearly needs the server. Either way, build the Python **benchmark harness** (recorded screens → expected actions) here.
 
-## Phase 4: See everything ⏭ next after Phase 2 (pulled forward by the barricade.gg test)
+## Phase 4: See everything 🔨 first part built 20 Dec (pulled forward by the barricade.gg test)
+Built: accessibility screenshots on picture screens or on request (`look`), tap by position, `drag` for drawing and moving pieces, real touches on those screens (see `architecture.md` › Seeing and drawing). Still to do: a pointer model for precise spots, and testing on canvases like Excalidraw.
 Screenshots through the accessibility service (`takeScreenshot`, Android 11+, `canTakeScreenshot`; no MediaProjection prompt) plus a vision model only for screens with no usable tree (games, canvases, some Flutter apps). Freefall's optional pointer lane (Dexter-1, a 0.8B model that finds "the Apply button" in a frame) is the model to try. Draw an on-screen pointer where Wisp is about to act, like Skydive.
 
 ## Phase 5: Safe and polished

@@ -99,3 +99,8 @@ Ported from the Flutter copilot's `CopilotCursor` (github.com/sachincvn/flutter_
 - **Another app** the agent didn't open (after a tap): the model gets a note ("you were working in X, Y is now in front…") and decides whether to `open_app` back or carry on, since a link opening the browser can be intended.
 - Wisp's own app is never read or tapped; when it is in front the model is told so instead of seeing an empty screen.
 
+## Seeing and drawing (any site, game or canvas)
+- The tree is enough for normal apps. When a screen is mostly unlabelled buttons (`needsLook`: ≥12 and ≥30% of buttons blank, e.g. a board), or the model replies `{"action":"look"}`, the runner attaches a screenshot from `AccessibilityService.takeScreenshot` (Android 11+, `canTakeScreenshot`, no MediaProjection prompt). The bubble and cursor are hidden for the shot. It is scaled to 540 px wide (~860 tokens), JPEG 70.
+- Once an app needed a picture, every later step of the task in that app gets one, and its taps become real touch gestures (`touchApps`): web games and canvases often ignore accessibility clicks (they only focus the cell).
+- With a picture, the element list's positions are in picture pixels, so the list and the image agree. New actions: `{"action":"tap","x":X,"y":Y}` (`TapAt`) and `{"action":"drag","points":[[x,y],…]}` (2–50 points; draws strokes, moves pieces, swipes sliders). Both map back to screen pixels in `WispService.toScreen`. A tap by position still gets the risky check against the labelled element under it (`Screen.nearest`).
+- Thinking is off on models that allow it (`thinkingOff` in `LlmClient`): on Haiku 5.5 it was 200–1,000 output tokens a step and cut replies off at the reply limit.

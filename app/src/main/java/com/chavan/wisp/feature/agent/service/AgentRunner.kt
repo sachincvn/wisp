@@ -23,6 +23,9 @@ import com.chavan.wisp.feature.agent.domain.parseActions
 import com.chavan.wisp.feature.agent.domain.toMicros
 import com.chavan.wisp.feature.agent.domain.usd
 import com.chavan.wisp.feature.agent.domain.turnMessage
+import com.chavan.wisp.feature.agent.domain.Picture
+import com.chavan.wisp.feature.agent.domain.imageTokens
+import com.chavan.wisp.feature.agent.domain.needsLook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +143,7 @@ class AgentRunner(
         var taskApp: String? = null
         var returns = 0
         var lastTarget: ScreenElement? = null
+        val lookApps = mutableSetOf<String>()
         while (true) {
             waitIfPaused()
             _state.value = RunState.Working(steps + 1, null)
@@ -148,6 +152,8 @@ class AgentRunner(
             if (!changed && (lastAction is Action.Tap || lastAction is Action.LongPress)) {
                 history[history.lastIndex] = history.last() + " (no visible change)"
                 lastTarget?.let { service.preferTouchAt(it.centerX, it.centerY) }
+                // Taps through accessibility don't reach this app (web games often listen for touches only): use real touches from now on.
+                if (taskApp != null && service.touchApps.add(taskApp!!)) Log.i(TAG, "touch mode for $taskApp")
             }
             previous = null
             val acted = lastAction
@@ -165,13 +171,19 @@ class AgentRunner(
             val driftNote = if (drift == Drift.HINT) "You were working in $taskApp, but ${screen.app} is now in front and you didn't open it. " +
                 "If it isn't part of the goal, use open_app to go back; otherwise carry on here." else null
             if (drift == Drift.HINT) taskApp = screen.app // the model decides from here; don't nag every turn
-            val message = turnMessage(goal, history, screen, answers, driftNote)
+            // Boards, canvases and maps are mostly unlabelled buttons: send a picture so the model can see them.
+            // Once an app needed a picture this task, keep sending one there: games and drawings keep changing.
+            // Picture screens are games, canvases and maps; their taps need real touches (an accessibility click only focuses).
+            if (needsLook(screen) || acted is Action.Look) { lookApps += screen.app; service.touchApps += screen.app }
+            val shot = if (screen.app in lookApps && screen.app != WispService.OWN_APP) service.screenshot() else null
+            val picture = shot?.let { Picture(it.width, it.height, it.scale) }
+            val message = turnMessage(goal, history, screen, answers, driftNote, picture)
             val t1 = SystemClock.uptimeMillis()
 
-            checkBudget(settings.limits, settings.price, steps, taskMicros, store.currentUsage().spentMicros, estimateTokens(SYSTEM_PROMPT, message))
+            checkBudget(settings.limits, settings.price, steps, taskMicros, store.currentUsage().spentMicros, estimateTokens(SYSTEM_PROMPT, message) + (picture?.let { imageTokens(it.width, it.height) } ?: 0))
                 ?.let { return RunState.Failed(it) }
 
-            val reply = LlmClient.complete(settings, SYSTEM_PROMPT, message)
+            val reply = LlmClient.complete(settings, SYSTEM_PROMPT, message, shot?.jpegBase64)
             val t2 = SystemClock.uptimeMillis()
             modelMs += t2 - t1
             Log.i(TAG, "usage in=${reply.inputTokens} out=${reply.outputTokens} cacheWrite=${reply.cacheWriteTokens} cacheRead=${reply.cacheReadTokens}")
@@ -204,7 +216,7 @@ class AgentRunner(
                 continue
             }
 
-            Log.i(TAG, "step=$steps elements=${screen.elements.size} read=${t1 - t0}ms model=${t2 - t1}ms tokens=${reply.tokens} task=$taskTokens cost=${usd(taskMicros)} actions=${actions.size}")
+            Log.i(TAG, "step=$steps elements=${screen.elements.size} read=${t1 - t0}ms model=${t2 - t1}ms tokens=${reply.tokens} task=$taskTokens cost=${usd(taskMicros)} actions=${actions.size} shot=${shot?.let { "${it.width}x${it.height}" } ?: "no"}")
             var done = 0
             for (next in actions) {
                 val id = next.targetId()
@@ -248,6 +260,8 @@ class AgentRunner(
         val label = when (action) {
             is Action.Tap -> screen.labelOf(action.id)
             is Action.LongPress -> screen.labelOf(action.id)
+            // A tap by position can still hit "Send" or "Resign": check the element under it.
+            is Action.TapAt -> service.toScreen(action.x, action.y).let { (x, y) -> screen.nearest(x, y)?.label }
             else -> null
         }
         if (label != null && isRisky(label)) {
@@ -260,8 +274,13 @@ class AgentRunner(
         val note = action.why ?: described
         _state.value = RunState.Working(steps, note)
         val target = action.targetId()?.let { id -> screen.elements.firstOrNull { it.id == id } }
-        _pointer.value = Pointer(target?.centerX, target?.centerY, note, press = target != null)
-        if (target != null) delay(GLIDE_MS.toLong()) // let the arrow arrive so the user sees what is about to be pressed
+        val point = when (action) {
+            is Action.TapAt -> service.toScreen(action.x, action.y)
+            is Action.Drag -> action.points.first().let { (x, y) -> service.toScreen(x, y) }
+            else -> target?.let { it.centerX to it.centerY }
+        }
+        _pointer.value = Pointer(point?.first, point?.second, note, press = point != null)
+        if (point != null) delay(GLIDE_MS.toLong()) // let the arrow arrive so the user sees what is about to be pressed
         // The user may have changed things while paused: look at the screen again instead of acting on a stale one.
         if (waitIfPaused()) { _pointer.value = null; return Acted.RELOOK }
         val t = SystemClock.uptimeMillis()
