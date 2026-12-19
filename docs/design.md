@@ -6,7 +6,7 @@ This file lists only what is different in Wisp.
 
 ## Brand
 - **Dark, monochrome**: near-black screens (`#0A0A0B`, cards `#17171A`), white (`#F5F5F7`) is the accent, greys for secondary. Colour only carries meaning: green done, orange warning, red stop. The app is always dark.
-- **Font: Geist** (variable, `res/font/geist.ttf`, OFL), weights 400/500/600/700.
+- **Font: Inter** (variable, `res/font/inter.ttf`, OFL), set up to read like iOS's San Francisco (which can't be bundled on Android): iOS type sizes, Inter's display cut (opsz 32) from 20sp up and text cut (opsz 14) below, and Inter's size-based tracking. See `Type.kt`.
 - Wallpaper (Material You) is used on Android 12+ when the user picks it later; v0 ships the monochrome palette only.
 
 ## Screens in v0

@@ -7,36 +7,48 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
-import com.chavan.wisp.R
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.chavan.wisp.R
+import kotlin.math.exp
 
-// One variable font file (Geist, OFL), one entry per weight the app uses.
+// Inter (OFL) is the closest open font to iOS's San Francisco, which can't be bundled on Android.
+// Like SF's Text and Display cuts, Inter has an optical-size axis: 14 for small text, 32 for titles.
 @OptIn(ExperimentalTextApi::class)
-private fun geist(weight: Int) = Font(R.font.geist, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
-
-val Geist = FontFamily(geist(400), geist(500), geist(600), geist(700))
-
-private val Base = Typography(
-    displaySmall = TextStyle(fontSize = 40.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em),
-    headlineLarge = TextStyle(fontSize = 34.sp, lineHeight = 41.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.01).em),
-    headlineMedium = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold),
-    titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 17.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-    labelLarge = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-    labelMedium = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.02.em),
+private fun inter(weight: Int, opticalSize: Float) = Font(
+    R.font.inter, FontWeight(weight),
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight), FontVariation.Setting("opsz", opticalSize)),
 )
 
-val Typography = Base.run {
-    fun TextStyle.geist() = copy(fontFamily = Geist)
-    copy(
-        displayLarge = displayLarge.geist(), displayMedium = displayMedium.geist(), displaySmall = displaySmall.geist(),
-        headlineLarge = headlineLarge.geist(), headlineMedium = headlineMedium.geist(), headlineSmall = headlineSmall.geist(),
-        titleLarge = titleLarge.geist(), titleMedium = titleMedium.geist(), titleSmall = titleSmall.geist(),
-        bodyLarge = bodyLarge.geist(), bodyMedium = bodyMedium.geist(), bodySmall = bodySmall.geist(),
-        labelLarge = labelLarge.geist(), labelMedium = labelMedium.geist(), labelSmall = labelSmall.geist(),
-    )
-}
+private fun family(opticalSize: Float) = FontFamily(listOf(400, 500, 600, 700).map { inter(it, opticalSize) })
+private val InterText = family(14f)
+private val InterDisplay = family(32f)
+
+/** iOS-style text: SF's sizes, Inter's display cut from 20sp up, and Inter's size-based tracking (tighter as text grows). */
+private fun ios(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+    fontFamily = if (size >= 20) InterDisplay else InterText,
+    fontSize = size.sp, lineHeight = line.sp, fontWeight = weight,
+    letterSpacing = tracking(size).em,
+)
+
+/** Inter's "dynamic metrics" tracking, in em. */
+internal fun tracking(size: Int): Float = (-0.0223 + 0.185 * exp(-0.1745 * size)).toFloat()
+
+// Sizes follow the iOS type scale: Large Title 34, Title 28/22, Headline and Body 17, Subhead 15, Footnote 13, Caption 12.
+val Typography = Typography(
+    displayLarge = ios(40, 46, FontWeight.Bold),
+    displayMedium = ios(40, 46, FontWeight.Bold),
+    displaySmall = ios(40, 46, FontWeight.Bold),
+    headlineLarge = ios(34, 41, FontWeight.Bold),
+    headlineMedium = ios(28, 34, FontWeight.Bold),
+    headlineSmall = ios(22, 28, FontWeight.Bold),
+    titleLarge = ios(22, 28, FontWeight.SemiBold),
+    titleMedium = ios(17, 22, FontWeight.SemiBold),
+    titleSmall = ios(15, 20, FontWeight.SemiBold),
+    bodyLarge = ios(17, 22),
+    bodyMedium = ios(15, 20),
+    bodySmall = ios(13, 18),
+    labelLarge = ios(17, 22, FontWeight.SemiBold),
+    labelMedium = ios(13, 18, FontWeight.Medium),
+    labelSmall = ios(12, 16, FontWeight.Medium),
+)
